@@ -368,6 +368,20 @@ private val MCP_HOST_NONE: StateFlow<UiMcpHost> = MutableStateFlow(UiMcpHost())
 enum class UiMcpRelayStatus { OFF, CONNECTING, CONNECTED, OFFLINE, SIGNED_OUT, IN_USE, REPLACED, UNAVAILABLE }
 
 /**
+ * One tool call an outside client (the relay, or the local MCP server) made against the open project, as the
+ * AI tab's activity log shows it. [durationMs], [ok] and [error] are null while the call is still running.
+ */
+data class UiMcpActivity(
+    val id: Long,
+    val tool: String,
+    val summary: String,
+    val startedAtMs: Long,
+    val durationMs: Long? = null,
+    val ok: Boolean? = null,
+    val error: String? = null,
+)
+
+/**
  * The hosted relay (see [AgentService.mcpRelay]). [url] is the address to add to Claude as a custom connector
  * with no sign-in; it is a secret, since holding it is all it takes to use the link. Empty until turned on.
  */
@@ -380,6 +394,8 @@ data class UiMcpRelay(
     val url: String = "",
     /** Requests from Claude being answered right now: above zero, Claude is working on the project. */
     val inFlight: Int = 0,
+    /** The most recent tool calls, oldest first, for the AI tab's activity log. */
+    val activity: List<UiMcpActivity> = emptyList(),
 )
 
 private val MCP_RELAY_NONE: StateFlow<UiMcpRelay> = MutableStateFlow(UiMcpRelay())

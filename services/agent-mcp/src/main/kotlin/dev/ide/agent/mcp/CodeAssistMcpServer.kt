@@ -19,6 +19,21 @@ import io.modelcontextprotocol.server.McpSyncServer
 import io.modelcontextprotocol.spec.McpSchema
 import io.modelcontextprotocol.spec.McpServerTransportProvider
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * One tool call as it starts and as it ends, for the host's activity log (the AI tab shows what an outside
+ * client is doing to the open project). [durationMs], [ok] and [error] are null on the start event.
+ */
+data class ToolCallEvent(
+    val id: Long,
+    val tool: String,
+    val summary: String,
+    val startedAtMs: Long,
+    val durationMs: Long? = null,
+    val ok: Boolean? = null,
+    val error: String? = null,
+)
 
 /**
  * Turns CodeAssist's agent tool layer into an MCP server. Every tool in the registry is advertised over the
@@ -99,9 +114,12 @@ object CodeAssistMcpServer {
         notes: List<String> = emptyList(),
         /** How long a call may hold its request open before it is handed back as a job (see [LongCalls]). */
         maxWaitMs: Long = DEFAULT_MAX_WAIT_MS,
+        /** Every tool call, at start and at end, for the host's activity log. */
+        onToolCall: ((ToolCallEvent) -> Unit)? = null,
     ): McpSyncServer {
         val calls = LongCalls(maxWaitMs)
-        val toolSpecs = tools.tools.map { tool -> toolSpec(tool, workspace, gate, mapper, calls) } + calls.statusTool(mapper)
+        val callIds = AtomicLong()
+        val toolSpecs = tools.tools.map { tool -> toolSpec(tool, workspace, gate, mapper, calls, callIds, onToolCall) } + calls.statusTool(mapper)
         return McpServer.sync(transportProvider)
             .serverInfo(serverName, serverVersion)
             .jsonMapper(mapper)
@@ -146,10 +164,13 @@ object CodeAssistMcpServer {
         notes: List<String> = emptyList(),
         /** How long a call may hold its request open before it is handed back as a job (see [LongCalls]). */
         maxWaitMs: Long = DEFAULT_MAX_WAIT_MS,
+        /** Every tool call, at start and at end, for the host's activity log. */
+        onToolCall: ((ToolCallEvent) -> Unit)? = null,
     ): HttpMcpServer {
         val provider = HttpStreamableServerTransportProvider(mapper)
         val calls = LongCalls(maxWaitMs)
-        val toolSpecs = tools.tools.map { tool -> toolSpec(tool, workspace, gate, mapper, calls) } + calls.statusTool(mapper)
+        val callIds = AtomicLong()
+        val toolSpecs = tools.tools.map { tool -> toolSpec(tool, workspace, gate, mapper, calls, callIds, onToolCall) } + calls.statusTool(mapper)
         McpServer.sync(provider)
             .serverInfo(serverName, serverVersion)
             .jsonMapper(mapper)
@@ -184,21 +205,42 @@ object CodeAssistMcpServer {
         gate: AgentPermissionGate,
         mapper: McpJsonMapper,
         calls: LongCalls,
+        callIds: AtomicLong = AtomicLong(),
+        onToolCall: ((ToolCallEvent) -> Unit)? = null,
     ): McpServerFeatures.SyncToolSpecification = McpServerFeatures.SyncToolSpecification.builder()
         .tool(tool.toMcpTool(mapper))
         .callHandler { _, request ->
             val args = MapToolArgs(request.arguments() ?: emptyMap(), mapper)
-            if (tool.mutating) {
-                val granted = runBlocking {
-                    gate.authorize(WriteRequest(tool.spec.name, tool.summarize(args), pathArg(args)))
+            val summary = tool.summarize(args)
+            // Reported before the work starts, so the host's log shows a running call while a build runs.
+            val id = callIds.incrementAndGet()
+            val startedAt = System.currentTimeMillis()
+            runCatching { onToolCall?.invoke(ToolCallEvent(id, tool.spec.name, summary, startedAt)) }
+            val result = if (tool.mutating && !runBlocking {
+                    gate.authorize(WriteRequest(tool.spec.name, summary, pathArg(args)))
                 }
-                if (!granted) {
-                    return@callHandler ToolExecutionResult.error(
-                        "Permission denied (${describeMode(gate)}): ${tool.summarize(args)} was not authorized.",
-                    ).toCallToolResult()
-                }
+            ) {
+                ToolExecutionResult.error(
+                    "Permission denied (${describeMode(gate)}): $summary was not authorized.",
+                )
+            } else {
+                calls.run(tool.spec.name, summary) { tool.execute(args) }
             }
-            calls.run(tool.spec.name, tool.summarize(args)) { tool.execute(args) }.toCallToolResult()
+            runCatching {
+                onToolCall?.invoke(
+                    ToolCallEvent(
+                        id = id,
+                        tool = tool.spec.name,
+                        summary = summary,
+                        startedAtMs = startedAt,
+                        durationMs = System.currentTimeMillis() - startedAt,
+                        ok = !result.isError,
+                        error = result.content.takeIf { result.isError }
+                            ?.lineSequence()?.firstOrNull()?.take(240),
+                    ),
+                )
+            }
+            result.toCallToolResult()
         }
         .build()
 

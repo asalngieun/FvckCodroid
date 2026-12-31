@@ -33,6 +33,7 @@ import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.function.Function
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -199,9 +200,57 @@ class CodeAssistMcpServerTest {
         }
     }
 
+    @Test
+    fun `tool calls are reported to the host at start and at end`() {
+        val fake = FakeWorkspace("Main.kt" to "fun main() {}")
+        val events = CopyOnWriteArrayList<ToolCallEvent>()
+        val (server, client) = connect(fake, AllowAllGate, onToolCall = { events.add(it) })
+
+        try {
+            client.initialize()
+            val ok = client.callTool(
+                McpSchema.CallToolRequest.builder("read_file")
+                    .arguments(mapOf("path" to "Main.kt"))
+                    .build(),
+            )
+            assertFalse(ok.isError())
+            val failed = client.callTool(
+                McpSchema.CallToolRequest.builder("read_file")
+                    .arguments(mapOf("path" to "Missing.kt"))
+                    .build(),
+            )
+            assertTrue(failed.isError())
+
+            // One start event (still running) and one finish event per call, paired by id.
+            val readEvents = events.filter { it.tool == "read_file" }
+            assertEquals(4, readEvents.size)
+            val started = readEvents[0]
+            val finished = readEvents[1]
+            assertEquals(started.id, finished.id)
+            assertTrue(started.summary.contains("Main.kt"))
+            assertEquals(null, started.ok)
+            assertEquals(null, started.durationMs)
+            assertEquals(true, finished.ok)
+            assertNotNull(finished.durationMs)
+            assertTrue(finished.durationMs >= 0)
+
+            val failedFinish = readEvents[3]
+            assertEquals(readEvents[2].id, failedFinish.id)
+            assertEquals(false, failedFinish.ok)
+            assertNotNull(failedFinish.error)
+        } finally {
+            client.closeGracefully()
+            server.close()
+        }
+    }
+
     // --- Plumbing ---
 
-    private fun connect(workspace: AgentWorkspace, gate: AgentPermissionGate): Pair<Server, Client> {
+    private fun connect(
+        workspace: AgentWorkspace,
+        gate: AgentPermissionGate,
+        onToolCall: ((ToolCallEvent) -> Unit)? = null,
+    ): Pair<Server, Client> {
         val mapper = McpJsonDefaults.getMapper()
 
         // client writes requests -> server reads; server writes responses -> client reads
@@ -216,6 +265,7 @@ class CodeAssistMcpServerTest {
             tools = SimpleToolRegistry(builtinTools(workspace)),
             gate = gate,
             mapper = mapper,
+            onToolCall = onToolCall,
         )
         val client = McpClient.sync(PipeMcpClientTransport(clientInput, clientToServer, mapper)).build()
         return Pair(server, client)

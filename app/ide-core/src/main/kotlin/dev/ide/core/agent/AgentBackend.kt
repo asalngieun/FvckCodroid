@@ -365,6 +365,8 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     @Volatile private var relayClient: dev.ide.agent.mcp.McpRelayClient? = null
     @Volatile private var relayServer: HttpMcpServer? = null
     @Volatile private var relayInFlight = 0
+    /** Recent relayed tool calls, oldest first, for the AI tab's activity log (capped at [MAX_RELAY_ACTIVITY]). */
+    private val relayActivity = java.util.concurrent.CopyOnWriteArrayList<dev.ide.ui.backend.UiMcpActivity>()
     /** When the link last moved to the relay its calls came through (see [acceptRelayVia]). */
     @Volatile private var relayMovedAtMs = 0L
     private val _mcpRelay = MutableStateFlow(dev.ide.ui.backend.UiMcpRelay())
@@ -593,6 +595,30 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         }
 
     /**
+     * Folds one relayed tool call into the activity log the AI tab shows: the start event adds a running row,
+     * the finish event of the same id fills in its duration and outcome.
+     */
+    private fun recordRelayActivity(event: dev.ide.agent.mcp.ToolCallEvent) {
+        val item = dev.ide.ui.backend.UiMcpActivity(
+            id = event.id,
+            tool = event.tool,
+            summary = event.summary,
+            startedAtMs = event.startedAtMs,
+            durationMs = event.durationMs,
+            ok = event.ok,
+            error = event.error,
+        )
+        val index = relayActivity.indexOfFirst { it.id == event.id }
+        if (index >= 0) {
+            relayActivity[index] = item
+        } else {
+            relayActivity.add(item)
+            while (relayActivity.size > MAX_RELAY_ACTIVITY) runCatching { relayActivity.removeAt(0) }
+        }
+        publishRelay()
+    }
+
+    /**
      * The relay answers from an MCP server of its own, on a port the system picks, rather than from [mcpServer]:
      * turning the relay on should not also open the well-known local port to every app on the device.
      */
@@ -600,9 +626,11 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     private fun startRelay() {
         if (closed || relayClient != null) return
         val base = relayBaseUrl() ?: return
+        relayActivity.clear()
         val server = try {
             CodeAssistMcpServer.startHttpServer(
                 workspace = workspace, port = 0, tools = mcpTools, gate = AllowAllGate, notes = listOf(ModuleTools.PROMPT, GitTools.PROMPT),
+                onToolCall = ::recordRelayActivity,
             )
         } catch (e: Exception) {
             log.warn("The relay's MCP server did not start: ${e.message}")
@@ -687,6 +715,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
             status = status,
             url = if (client != null) client.publicUrl else "",
             inFlight = if (client != null) relayInFlight else 0,
+            activity = relayActivity.toList(),
         )
     }
 
@@ -2113,6 +2142,8 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         private const val MAX_MENTIONS = 20
         private const val MAX_INDEXED_FILES = 20_000
         private const val FILE_CACHE_MS = 10_000L
+        /** How many relayed tool calls the AI tab's activity log keeps; older ones fall off the top. */
+        private const val MAX_RELAY_ACTIVITY = 60
         private val SKIPPED_DIRS = setOf("build", "node_modules", "out", "bin")
 
         private val COMMANDS = listOf(
