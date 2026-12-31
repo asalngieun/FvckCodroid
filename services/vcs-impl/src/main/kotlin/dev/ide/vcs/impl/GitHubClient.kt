@@ -426,6 +426,125 @@ class GitHubClient(
         }
     }
 
+    /**
+     * Recent commits of a repository on [branch] (empty = the default branch). [path] limits them to a file or
+     * directory. Each entry carries the full sha, for pinning a third-party build to an exact revision.
+     */
+    fun repositoryCommits(token: String, owner: String, name: String, branch: String = "", path: String = "", perPage: Int = 20): List<GitHubCommit> {
+        val query = buildString {
+            append("?per_page=$perPage")
+            if (branch.isNotBlank()) append("&sha=").append(encode(branch))
+            if (path.isNotBlank()) append("&path=").append(encode(path))
+        }
+        val json = getForJson("$apiBase/repos/$owner/$name/commits$query", token)
+        val items = when (json) {
+            is JsonArray -> json
+            is JsonObject -> json["items"] as? JsonArray ?: JsonArray(emptyList())
+            else -> JsonArray(emptyList())
+        }
+        return items.filterIsInstance<JsonObject>().map { item ->
+            val commit = item["commit"] as? JsonObject
+            val author = commit?.get("author") as? JsonObject
+            GitHubCommit(
+                sha = item.str("sha").orEmpty(),
+                message = commit?.str("message")?.lineSequence()?.firstOrNull().orEmpty(),
+                author = author?.str("name") ?: (item["author"] as? JsonObject)?.str("login").orEmpty(),
+                date = author?.str("date").orEmpty(),
+            )
+        }
+    }
+
+    // ---- Actions caches -----------------------------------------------------------------------
+
+    /** The repository's Actions caches, optionally only the entries of [key] on [branch]. Newest first. */
+    fun actionsCaches(token: String, owner: String, name: String, key: String = "", branch: String = "", perPage: Int = 100): List<GitHubCache> {
+        val query = buildString {
+            append("?per_page=$perPage")
+            if (key.isNotBlank()) append("&key=").append(encode(key))
+            if (branch.isNotBlank()) append("&ref=").append(encode("refs/heads/$branch"))
+        }
+        val json = getObject("$apiBase/repos/$owner/$name/actions/caches$query", token)
+        return (json["actions_caches"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map { item ->
+            GitHubCache(
+                id = item.long("id") ?: 0L,
+                key = item.str("key").orEmpty(),
+                ref = item.str("ref").orEmpty(),
+                version = item.str("version").orEmpty(),
+                sizeInBytes = item.long("size_in_bytes") ?: 0L,
+                createdAt = item.str("created_at").orEmpty(),
+                lastAccessedAt = item.str("last_accessed_at").orEmpty(),
+            )
+        }
+    }
+
+    /**
+     * Ask the cache service for a signed download URL of the cache holding [key] (or, with [branch] set, only the
+     * cache saved from that branch). Returns null when there is no such cache or the service refuses it. The
+     * signed URL is what [downloadCacheArchive] fetches.
+     */
+    fun cacheDownloadUrl(token: String, owner: String, name: String, key: String, branch: String = ""): String? {
+        val entry = actionsCaches(token, owner, name, key, branch).firstOrNull { it.key == key } ?: return null
+        return cacheDownloadUrl(token, key, entry.version)
+    }
+
+    /**
+     * Ask the cache service for the signed download URL of [key] at [version] (the opaque version the repository
+     * cache listing reports for the entry). This is the `GetCacheEntryDownloadURL` call of the Actions cache
+     * service's twirp API, which is where the Actions toolkit itself gets cache download URLs from. An error
+     * answer (scope, unknown key) only means "no cache to reuse", not a failed build.
+     */
+    fun cacheDownloadUrl(token: String, key: String, version: String): String? {
+        // github.com serves the cache service on the Actions pipelines host; an enterprise server serves it from
+        // its API host.
+        val hosts = if (apiBase == DEFAULT_API_BASE) listOf(CACHE_SERVICE_BASE) else listOf(apiBase)
+        val payload = "{\"key\":${quote(key)},\"version\":${quote(version)}}"
+        for (host in hosts) {
+            val request = Request.Builder()
+                .url("$host/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL")
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .apply { apiHeaders(token) }
+                .build()
+            val json = runCatching {
+                call(request).use {
+                    val text = it.body?.string().orEmpty()
+                    if (!it.isSuccessful) return@use null
+                    parseBody(text) as? JsonObject
+                }
+            }.getOrNull() ?: continue
+            if (json.bool("ok") == false) continue
+            json.str("signed_download_url")?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
+    }
+
+    /** Delete the cache entry [cacheId] of the repository. */
+    fun deleteCache(token: String, owner: String, name: String, cacheId: Long) {
+        val response = call(
+            Request.Builder().url("$apiBase/repos/$owner/$name/actions/caches/$cacheId")
+                .delete().apply { apiHeaders(token) }.build(),
+        )
+        response.use {
+            if (it.isSuccessful || it.code == 404) return
+            throw failure(it.code, it.body?.string().orEmpty())
+        }
+    }
+
+
+    /**
+     * Download a cache archive (a tar.gz) from [url] to [out]. The signed URL carries its own credential, so no
+     * token is sent: it points at storage, not the API.
+     */
+    fun downloadCacheArchive(url: String, out: java.nio.file.Path) {
+        val request = Request.Builder().url(url).get().header("User-Agent", USER_AGENT).build()
+        call(request).use { response ->
+            if (!response.isSuccessful) throw VcsException(msg(VcsMessage.GH_HTTP_ERROR, response.code))
+            val body = response.body ?: throw VcsException(msg(VcsMessage.GH_UNREADABLE))
+            java.nio.file.Files.newOutputStream(out).use { output ->
+                body.byteStream().use { it.copyTo(output) }
+            }
+        }
+    }
+
     // ---- search --------------------------------------------------------------------------------
 
     /** Repositories matching a GitHub search query ([query] is the raw GitHub search syntax). */
@@ -632,6 +751,9 @@ class GitHubClient(
     companion object {
         const val DEFAULT_API_BASE: String = "https://api.github.com"
         const val DEFAULT_WEB_BASE: String = "https://github.com"
+
+        /** The Actions cache service; see [cacheDownloadUrl]. */
+        private const val CACHE_SERVICE_BASE: String = "https://pipelines.actions.githubusercontent.com"
 
         /** [host] for github.com itself. */
         const val DEFAULT_API_HOST: String = "api.github.com"

@@ -42,7 +42,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-${{ github.event.inputs.sha }}-${{ github.event.inputs.abi }}
+  # Same group as the run's title: a queued or running build of the same source commit and ABI is what the
+  # IDE's `native_build start` looks for when it adopts a pending run instead of dispatching another.
+  group: ${{ github.workflow }}-${{ github.event.inputs.sha || github.event.inputs.ref }}-${{ github.event.inputs.abi }}
   cancel-in-progress: false
 jobs:
   build:
@@ -85,8 +87,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${{ inputs.mode }}" = "project" ]; then root="$PWD/src/main/cpp"; else root="$PWD"; fi
-          if [ "${{ inputs.mode }}" = "thirdParty" ]; then root="$PWD/native-src"; fi
+          if [ "${{ inputs.mode }}" = "project" ]; then root="$PWD/src/main/cpp"; else root="$PWD/native-src"; fi
           sub="${{ inputs.source_dir }}"
           if [ -n "$sub" ]; then root="$root/$sub"; fi
           echo "root=$root" >> "$GITHUB_OUTPUT"
@@ -100,8 +101,31 @@ jobs:
           fi
           echo "recipe=$recipe" >> "$GITHUB_OUTPUT"
 
+      - name: Cache key
+        id: cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          # One key per (source identity, ABI, recipe), the same expression as the concurrency group above and
+          # NativeBuildTools.cacheKeyFor: `native-<sha or ref>-<abi>-<recipe>`. A repeat build of the same
+          # commit restores the saved .so files instead of compiling again, and `native_build start` reads the
+          # same key to install the saved build without a runner at all.
+          src="${{ github.event.inputs.sha }}"
+          if [ -z "$src" ]; then src="${{ github.event.inputs.ref }}"; fi
+          recipe="${{ inputs.recipe }}"
+          if [ "$recipe" = "auto" ]; then recipe="${{ steps.detect.outputs.recipe }}"; fi
+          key="native-${src}-${{ inputs.abi }}-${recipe}"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore previous build
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: out
+          key: ${{ steps.cache.outputs.key }}
+
       - name: Build (CMake)
-        if: steps.detect.outputs.recipe == 'cmake'
+        if: steps.detect.outputs.recipe == 'cmake' && steps.restore.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -126,7 +150,7 @@ jobs:
           done
 
       - name: Build (ndk-build)
-        if: steps.detect.outputs.recipe == 'ndk-build'
+        if: steps.detect.outputs.recipe == 'ndk-build' && steps.restore.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -143,7 +167,7 @@ jobs:
           done
 
       - name: Build (autotools)
-        if: steps.detect.outputs.recipe == 'autotools'
+        if: steps.detect.outputs.recipe == 'autotools' && steps.restore.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -184,11 +208,18 @@ jobs:
             done
           fi
 
+      - name: Save build cache
+        if: success() && steps.restore.outputs.cache-hit != 'true' && steps.detect.outputs.recipe != ''
+        uses: actions/cache/save@v4
+        with:
+          path: out
+          key: ${{ steps.cache.outputs.key }}
+
       - name: Upload native libraries
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: native-${{ inputs.abi }}
           path: out/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14

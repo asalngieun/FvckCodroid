@@ -53,6 +53,25 @@ data class GitHubCodeHit(
     val url: String = "",
 )
 
+/** One commit of a repository, for choosing an exact revision to build. */
+data class GitHubCommit(
+    val sha: String,
+    val message: String,
+    val author: String,
+    val date: String = "",
+)
+
+/** One Actions cache entry of a repository. [version] is the opaque id of this entry's content. */
+data class GitHubCache(
+    val id: Long,
+    val key: String,
+    val ref: String,
+    val version: String,
+    val sizeInBytes: Long,
+    val createdAt: String = "",
+    val lastAccessedAt: String = "",
+)
+
 /** A workflow artifact: the label and the size, for listing before downloading. */
 data class GitHubArtifact(
     val id: Long,

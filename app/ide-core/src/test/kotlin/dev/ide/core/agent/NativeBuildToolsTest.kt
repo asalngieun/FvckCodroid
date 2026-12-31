@@ -16,6 +16,8 @@ import kotlin.test.assertTrue
 /** [NativeBuildTools] over a local stand-in for GitHub: builder creation, dispatch, status, and artifact install. */
 class NativeBuildToolsTest {
 
+    private var dispatched = false
+
     private class FakeGitHub(val client: GitHubClient, val token: String, val login: String) : GitHubAccess {
         override suspend fun <T> gitHub(body: (GitHubClient, String, String, String) -> T): T = body(client, token, "o", "r")
         override suspend fun <T> gitHubAccount(body: (GitHubClient, String) -> T): T = body(client, token)
@@ -25,6 +27,9 @@ class NativeBuildToolsTest {
     @Test
     fun `start creates the builder, dispatches, and status reads the run`(): Unit = LocalServer { method, path, body ->
         when {
+            path.startsWith("/repos/ann/codeassist-native-builder/actions/workflows/native.yml/runs") -> {
+                200 to """{"workflow_runs":${if (dispatched) "[{\"id\":77,\"name\":\"Native build\",\"display_title\":\"Native build-abcdef123456-arm64-v8a\",\"status\":\"queued\",\"conclusion\":\"\",\"head_branch\":\"main\",\"head_sha\":\"abcdef123456\",\"event\":\"workflow_dispatch\",\"html_url\":\"https://github.com/ann/codeassist-native-builder/actions/runs/77\"}]" else "[]"}}"""
+            }
             path == "/repos/ann/codeassist-native-builder" && method == "GET" ->
                 200 to """{"full_name":"ann/codeassist-native-builder","name":"codeassist-native-builder","owner":{"login":"ann"},"default_branch":"main","private":true}"""
             path == "/user/repos" && method == "POST" -> 422 to """{"message":"name already exists on this account"}"""
@@ -32,9 +37,7 @@ class NativeBuildToolsTest {
             path == "/repos/ann/codeassist-native-builder/contents/.github/workflows/native.yml?ref=main" -> 404 to "{}"
             path.startsWith("/repos/ann/codeassist-native-builder/contents/") && method == "PUT" ->
                 201 to """{"commit":{"sha":"c1"}}"""
-            path == "/repos/ann/codeassist-native-builder/actions/workflows/native.yml/dispatches" && method == "POST" -> 204 to ""
-            path.startsWith("/repos/ann/codeassist-native-builder/actions/workflows/native.yml/runs") ->
-                200 to """{"workflow_runs":[{"id":77,"name":"Native build","status":"queued","conclusion":"","head_branch":"main","head_sha":"abcdef123456","html_url":"https://github.com/ann/codeassist-native-builder/actions/runs/77"}]}"""
+            path == "/repos/ann/codeassist-native-builder/actions/workflows/native.yml/dispatches" && method == "POST" -> { dispatched = true; 204 to "" }
             path == "/repos/ann/codeassist-native-builder/actions/runs/77" ->
                 200 to """{"id":77,"name":"Native build","status":"completed","conclusion":"success","head_branch":"main","head_sha":"abcdef123456","html_url":"https://github.com/ann/codeassist-native-builder/actions/runs/77"}"""
             path.startsWith("/repos/ann/codeassist-native-builder/actions/runs/77/jobs") -> 200 to """{"jobs":[{"id":3,"name":"build","status":"completed","conclusion":"success"}]}"""
