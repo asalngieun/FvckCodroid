@@ -123,15 +123,47 @@ class AgentConnectionsTest {
         shared.resolve("agent/skills/pdf").createDirectories().resolve("SKILL.md")
             .writeText("---\nname: pdf\ndescription: Fill in PDF forms\n---\nSteps.")
         c.refresh()
-        await(c) { skills.map { it.name }.toSet() == setOf("release-notes", "pdf") }
+        await(c) { skills.map { it.name }.toSet().containsAll(setOf("release-notes", "pdf")) }
         assertTrue(c.tools().any { it.spec.name == "skill" })
         assertTrue(c.promptSections().any { "- pdf: Fill in PDF forms" in it })
 
         c.setSkillEnabled("pdf", false)
-        assertFalse(c.promptSections().any { "pdf" in it })
+        assertFalse(c.promptSections().any { "- pdf:" in it })
         c.setSkillEnabled("release-notes", false)
+        assertTrue(c.tools().any { it.spec.name == "skill" }, "the built-in skills are still enabled")
+
+        // The bundled Android skills come with the app; switching every one of them off removes the skill tool.
+        c.state.value.skills.forEach { c.setSkillEnabled(it.name, false) }
         assertTrue(c.tools().none { it.spec.name == "skill" })
     }
+
+    @Test
+    fun `built-in Android skills are installed, listed, loadable and shadowed by a project skill`() {
+        val c = connections()
+        await(c) { skills.any { it.name == "compose" } }
+        val names = c.state.value.skills.map { it.name }.toSet()
+        assertTrue(names.containsAll(listOf("compose", "gradle", "android-resources", "android-crash", "android-architecture")), names.toString())
+        // Installed under the app's shared folder, as real SKILL.md files the skill tool can read.
+        val installed = shared.resolve("agent/builtin-skills/compose/SKILL.md")
+        assertTrue(Files.isRegularFile(installed), "built-in skill is materialized: $installed")
+        assertTrue(c.promptSections().any { "- compose:" in it })
+
+        val tool = c.tools().single { it.spec.name == "skill" }
+        val loaded = runBlocking { tool.execute(MapArgs(mapOf("name" to "compose"))) }
+        assertFalse(loaded.isError)
+        assertTrue("Jetpack Compose" in loaded.content, loaded.content.take(200))
+
+        // A project skill with the same name wins over the bundled one.
+        val projectSkill = project.resolve(".codeassist/skills/compose/SKILL.md")
+        Files.createDirectories(projectSkill.parent)
+        projectSkill.writeText("---\nname: compose\ndescription: Project-specific Compose rules\n---\nUse the project theme.")
+        c.refresh()
+        await(c) { c.skills().any { it.name == "compose" && it.description == "Project-specific Compose rules" } }
+        val projectLoaded = runBlocking { tool.execute(MapArgs(mapOf("name" to "compose"))) }
+        assertTrue("Use the project theme." in projectLoaded.content, projectLoaded.content)
+    }
+
+    private fun AgentConnections.skills() = state.value.skills
 
     private fun await(c: AgentConnections, predicate: UiAgentConnections.() -> Boolean) = runBlocking {
         try {

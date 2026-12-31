@@ -209,6 +209,9 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     private val moduleTools: List<AgentTool> = ModuleTools.tools({ ctx.servicesOrNull }) { ctx.bumpFileSystemEpoch() } +
         TestTools.tools({ ctx.servicesOrNull }) { ctx.buildRunnerFor(it) }
 
+    /** Android facts and manifest/resource validation ([AndroidTools]): read-only, so shared with the MCP server too. */
+    private val androidTools: List<AgentTool> = AndroidTools.tools({ ctx.servicesOrNull })
+
     /** The debugger ([DebugTools]). The chat's alone: the user follows it in the editor beside the chat. */
     private val debugTools: List<AgentTool> = DebugTools({ ctx.servicesOrNull }) { task ->
         (ctx as? dev.ide.ui.backend.IdeBackend)?.build?.runTask(task) ?: ctx.services.buildRunner.runTask(task)
@@ -265,7 +268,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
 
     /** The MCP server's tools write straight to the workspace: an external client's edits are not a chat turn,
      *  and recording them into one would let that turn's Undo revert someone else's work. */
-    private val mcpTools = SimpleToolRegistry(builtinTools(workspace) + ftpControlTool + moduleTools + gitTools)
+    private val mcpTools = SimpleToolRegistry(builtinTools(workspace) + ftpControlTool + moduleTools + androidTools + gitTools)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val log = Log.logger("ide.agent")
 
@@ -279,7 +282,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     ).tools
 
     // ask_user is the chat's alone: an MCP client has no card to answer it with.
-    private val builtinChatTools: List<AgentTool> = builtinTools(checkpoints) + ftpControlTool + moduleTools + gitTools + debugTools + helperTools + askUser
+    private val builtinChatTools: List<AgentTool> = builtinTools(checkpoints) + ftpControlTool + moduleTools + androidTools + gitTools + debugTools + helperTools + askUser
 
     /**
      * The chat's tools: the built-ins, then whatever the connected MCP servers and installed skills add. Read on
@@ -2045,6 +2048,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         return buildString {
             append("Project root: ").append(root).append('.')
             if (modules.isNotBlank()) append("\nOpen project modules: ").append(modules).append('.')
+            AndroidProjectFacts.context(engine)?.let { append('\n').append(it) }
             append("\nFile paths are absolute or relative to the project root; a relative path always stays inside the project.")
         }
     }

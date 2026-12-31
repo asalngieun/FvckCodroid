@@ -134,6 +134,10 @@ interface AgentWorkspace {
     suspend fun runTask(id: String): TaskRunResult =
         TaskRunResult(success = false, status = "unavailable", log = "Running tasks is not supported here.")
 
+    /** The complete log of the last [runTask] in this workspace (whose result carries only its tail), or null
+     *  when no task has run yet. Backs the `read_build_log` tool. */
+    suspend fun buildLog(): BuildLog? = null
+
     /** Search Maven Central and Google Maven for a dependency coordinate matching [query]; when [module] is
      *  given, each hit is judged for compatibility with that module. */
     suspend fun searchDependency(query: String, module: String? = null): List<ArtifactHit> = emptyList()
@@ -286,13 +290,18 @@ data class QuickFixInfo(val index: Int, val title: String, val kind: String)
 data class TaskInfo(val id: String, val label: String, val group: String)
 
 /** The outcome of [AgentWorkspace.runTask]: whether it [success]fully finished, a terminal [status] word, a
- *  trimmed [log] transcript, and any structured [diagnostics]. */
+ *  trimmed [log] transcript, and any structured [diagnostics]. [logLines] is the total number of lines in the
+ *  full log [log] was cut from (0 when unknown), so the caller can say how much was left out. */
 data class TaskRunResult(
     val success: Boolean,
     val status: String,
     val log: String,
     val diagnostics: List<String> = emptyList(),
+    val logLines: Int = 0,
 )
+
+/** A task's complete log transcript, with the [taskId] it came from. */
+data class BuildLog(val taskId: String, val lines: List<String>)
 
 /** A dependency-search hit. [coordinate] is "group:name:version"; [note] explains an incompatibility. */
 data class ArtifactHit(

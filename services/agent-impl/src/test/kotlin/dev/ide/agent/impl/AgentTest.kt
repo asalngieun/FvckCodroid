@@ -560,7 +560,7 @@ class AgentTest {
         listOf(
             "go_to_definition", "find_references", "project_diagnostics", "rename_symbol",
             "list_quick_fixes", "apply_quick_fix", "format_file", "organize_imports",
-            "list_tasks", "run_task", "search_dependency", "read_memory", "write_memory",
+            "list_tasks", "run_task", "read_build_log", "search_dependency", "read_memory", "write_memory",
             "web_fetch", "http_request",
         ).forEach { assertTrue(it in names, "missing tool: $it") }
     }

@@ -384,11 +384,25 @@ fun builtinTools(ws: AgentWorkspace): List<AgentTool> = listOf(
         name = "run_task",
         description = "Run a build or run task by id (from list_tasks) and wait for it to finish, returning its " +
             "status, a trimmed log, and any diagnostics. Use this to build or assemble; use run_program to run a " +
-            "console main and read its output.",
+            "console main and read its output. When the log was cut, read_build_log searches the whole log.",
         parameters = toolSchema { string("id", "Task id from list_tasks.") },
         mutating = true,
         summary = { "run task ${it.optString("id").orEmpty()}" },
     ) { args -> formatTaskRun(ws.runTask(args.string("id"))) },
+
+    tool(
+        name = "read_build_log",
+        description = "Read the full log of the last run_task build. run_task returns only the tail of the log; use " +
+            "this to search the whole log for an error (grep) or page through it (offset/limit). Lines are numbered " +
+            "with the log's own line numbers.",
+        parameters = toolSchema {
+            string("grep", "Only return lines containing this text (case-insensitive), or matching the regex when regex is true.", required = false)
+            boolean("regex", "Treat grep as a regular expression.", required = false)
+            integer("offset", "First matching line to return, 1-based (default 1).", required = false)
+            integer("limit", "Maximum lines to return (default 120, max 500).", required = false)
+        },
+        summary = { "read build log" + (it.optString("grep")?.takeIf { g -> g.isNotBlank() }?.let { g -> " for \"$g\"" } ?: "") },
+    ) { args -> readBuildLog(ws, args) },
 
     tool(
         name = "search_dependency",
@@ -653,6 +667,10 @@ private const val MAX_RESULT_ROWS = 200
 /** Characters a single-blob tool result returns before it starts reporting a remainder instead. */
 private const val MAX_RESULT_CHARS = 60_000
 
+/** read_build_log defaults: how many matching lines one call returns, and the most it will return. */
+private const val DEFAULT_BUILD_LOG_LIMIT = 120
+private const val MAX_BUILD_LOG_LIMIT = 500
+
 private suspend fun resolveOffset(ws: AgentWorkspace, path: String, line: Int, symbol: String?): Int {
     val text = ws.readFile(path)
     var offset = 0
@@ -674,6 +692,40 @@ private fun formatLocation(loc: Location): String {
     return if (loc.label.isNotBlank()) "$where  ${loc.label}" else where
 }
 
+private suspend fun readBuildLog(ws: AgentWorkspace, args: ToolArgs): ToolExecutionResult {
+    val log = ws.buildLog() ?: return ToolExecutionResult.error("No build log yet. Run a build with run_task first.")
+    if (log.lines.isEmpty()) return ToolExecutionResult.ok("The log of task ${log.taskId} is empty.")
+    val grep = args.optString("grep")?.takeIf { it.isNotBlank() }
+    val useRegex = args.optBoolean("regex") ?: false
+    val matcher: (String) -> Boolean = when {
+        grep == null -> { _ -> true }
+        useRegex -> {
+            val pattern = runCatching { Regex(grep, RegexOption.IGNORE_CASE) }.getOrNull()
+                ?: return ToolExecutionResult.error("\"$grep\" is not a valid regular expression.")
+            val test = { line: String -> pattern.containsMatchIn(line) }
+            test
+        }
+        else -> { line -> line.contains(grep, ignoreCase = true) }
+    }
+    val matched = log.lines.withIndex().filter { (_, line) -> matcher(line) }
+    if (matched.isEmpty()) {
+        return ToolExecutionResult.ok("No line of the log of task ${log.taskId} (${log.lines.size} lines) matches \"$grep\".")
+    }
+    val offset = (args.optInt("offset") ?: 1).coerceAtLeast(1)
+    val limit = (args.optInt("limit") ?: DEFAULT_BUILD_LOG_LIMIT).coerceIn(1, MAX_BUILD_LOG_LIMIT)
+    if (offset > matched.size) return ToolExecutionResult.ok("offset $offset is past the ${matched.size} matching lines.")
+    val slice = matched.drop(offset - 1).take(limit)
+    val sb = StringBuilder("Build log of task ").append(log.taskId).append(" (").append(log.lines.size).append(" lines)")
+    if (grep != null) sb.append("; ").append(matched.size).append(" line(s) matching \"").append(grep).append('"')
+    sb.append(":\n")
+    slice.forEach { (index, line) -> sb.append(index + 1).append(": ").append(line).append('\n') }
+    val last = offset + slice.size - 1
+    if (last < matched.size) {
+        sb.append("… showing matches $offset–$last of ${matched.size}. Call read_build_log with offset=${last + 1} to continue.")
+    }
+    return ToolExecutionResult.ok(cappedText(sb.toString().trimEnd(), "Narrow the search with grep or a smaller limit."))
+}
+
 private fun formatTaskRun(r: TaskRunResult): ToolExecutionResult {
     val sb = StringBuilder()
     sb.append(if (r.success) "Task succeeded" else "Task ${r.status}").append('.')
@@ -684,6 +736,14 @@ private fun formatTaskRun(r: TaskRunResult): ToolExecutionResult {
     }
     if (r.log.isNotBlank()) {
         sb.append("\n\n--- log ---\n").append(cappedTail(r.log.trimEnd(), "Re-run the task to see the whole log."))
+    }
+    val shown = if (r.log.isBlank()) 0 else r.log.trimEnd().lines().size
+    if (r.logLines > shown) {
+        sb.append("\n\n(Log truncated: showing the last $shown of ${r.logLines} lines. Call read_build_log with grep or offset/limit to read the rest.)")
+    }
+    if (!r.success) {
+        val hints = BuildErrorHints.hints(r.diagnostics, r.log)
+        if (hints.isNotEmpty()) sb.append("\n\n--- likely causes ---\n").append(hints.joinToString("\n") { "- $it" })
     }
     return ToolExecutionResult(sb.toString(), isError = !r.success)
 }

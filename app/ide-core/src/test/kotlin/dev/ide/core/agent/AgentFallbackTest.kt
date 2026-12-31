@@ -122,6 +122,7 @@ class AgentFallbackTest {
                     "go_to_definition", "find_references", "project_diagnostics", "list_quick_fixes", "list_tasks",
                     "search_dependency", "read_memory", "web_fetch", "screenshot_preview", "view_image",
                     "list_module_types", "git_info", "github_read", "debug_inspect",
+                    "read_build_log", "android_project_facts", "validate_manifest", "skill",
                 ),
                 Regex(""""function":\{"name":"([a-z_]+)"""").findAll(sent[1]).map { it.groupValues[1] }.toSet(),
                 "research only reads",

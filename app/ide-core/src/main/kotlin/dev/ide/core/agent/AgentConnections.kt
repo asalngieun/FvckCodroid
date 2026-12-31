@@ -83,6 +83,7 @@ internal class AgentConnections(
     private val appDir: Path? get() = sharedRoot()?.resolve("agent")
     private val appConfig: Path? get() = appDir?.resolve("mcp.json")
     private val tokenFile: Path? get() = appDir?.resolve("mcp-auth.json")
+    private val builtinSkillsDir: Path? get() = appDir?.resolve("builtin-skills")
     private val projectRoot: Path? get() = projectRootOf()
     private val projectConfig: Path? get() = projectRoot?.resolve(".codeassist")?.resolve("mcp.json")
     private val sharedProjectConfig: Path? get() = projectRoot?.resolve(".mcp.json")
@@ -202,6 +203,10 @@ internal class AgentConnections(
 
     @Synchronized
     fun reload(force: Boolean) {
+        // The bundled skills are app-managed: refresh them before the stamp so a first run is loaded once.
+        builtinSkillsDir?.let { dir ->
+            runCatching { BuiltinSkills.install(dir) }.onFailure { log.warn("Could not install the built-in skills: ${it.message}") }
+        }
         val stamp = stamp()
         if (!force && stamp == loadedStamp) return
         loadedStamp = stamp
@@ -214,14 +219,17 @@ internal class AgentConnections(
             readConfig(f).forEach { c -> if (seen.add(c.name)) list += Entry(c, UiMcpScope.PROJECT, f) }
         }
         entries = list
-        skills = AgentSkills.scan(skillRoots().map { (dir, scope) -> dir to scope.name.lowercase() })
+        skills = AgentSkills.scan(skillRoots())
         applyToManager()
     }
 
-    private fun skillRoots(): List<Pair<Path, UiMcpScope>> = listOfNotNull(
-        projectRoot?.resolve(".codeassist")?.resolve("skills")?.let { it to UiMcpScope.PROJECT },
-        projectRoot?.resolve(".claude")?.resolve("skills")?.let { it to UiMcpScope.PROJECT },
-        appDir?.resolve("skills")?.let { it to UiMcpScope.APP },
+    /** Each skill root with its source label; a project skill shadows an app-wide one of the same name, and the
+     *  bundled Android skills come last so both the project's and the user's own skill win over them. */
+    private fun skillRoots(): List<Pair<Path, String>> = listOfNotNull(
+        projectRoot?.resolve(".codeassist")?.resolve("skills")?.let { it to "project" },
+        projectRoot?.resolve(".claude")?.resolve("skills")?.let { it to "project" },
+        appDir?.resolve("skills")?.let { it to "app" },
+        builtinSkillsDir?.let { it to "builtin" },
     )
 
     private fun readConfig(file: Path): List<McpServerConfig> =

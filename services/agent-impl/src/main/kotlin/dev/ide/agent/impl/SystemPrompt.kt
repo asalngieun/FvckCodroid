@@ -41,6 +41,10 @@ object SystemPrompt {
           build or assemble. Fix whatever they report; do not claim a change works until a tool confirms it.
         - For UI work, check the result with screenshot_preview while the user has the preview open, rather
           than assuming a layout looks right. For a multi-step task, keep a plan with todo_write.
+        - For Android work, android_project_facts lists the modules' SDK levels, features, variants and
+          manifest components without reading build files by hand. After editing a manifest or a res/ file,
+          call validate_manifest. When run_task fails and its log was cut, use read_build_log (with grep) to
+          find the first error instead of guessing from the tail.
         - To add a library, use search_dependency to find the coordinate, then add_dependency.
         - When the user should choose (they ask for options or suggestions, or you need a decision only they can
           make), call ask_user with the choices as options instead of listing them in your reply, and do not

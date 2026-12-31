@@ -2,6 +2,7 @@ package dev.ide.core.agent
 
 import dev.ide.agent.AgentWorkspace
 import dev.ide.agent.ArtifactHit
+import dev.ide.agent.BuildLog
 import dev.ide.agent.DiagnosticInfo
 import dev.ide.agent.DiagnosticSeverity
 import dev.ide.agent.FileDiagnostic
@@ -455,13 +456,21 @@ internal class IdeAgentWorkspace(private val ctx: BackendContext) : AgentWorkspa
             return TaskRunResult(false, "timed out", "", listOf("The task did not finish within ${TASK_TIMEOUT_MS / 1000}s."))
         }
         val success = terminal.status == RunStatus.Succeeded
-        val log = terminal.log.takeLast(MAX_LOG_LINES).joinToString("\n") { it.message }
+        val allLines = terminal.log.map { it.message }
+        lastBuildLog = BuildLog(id, allLines)
+        val log = allLines.takeLast(MAX_LOG_LINES).joinToString("\n")
         val diagnostics = terminal.diagnostics.map { d ->
             val loc = if (d.file != null && d.line >= 0) " (${d.file}:${d.line})" else ""
             "${d.severity} ${d.message}$loc"
         }
-        return TaskRunResult(success, if (success) "succeeded" else "failed", log, diagnostics)
+        return TaskRunResult(success, if (success) "succeeded" else "failed", log, diagnostics, logLines = allLines.size)
     }
+
+    /** The complete log of the last task this workspace ran; read_build_log pages through it. */
+    @Volatile
+    private var lastBuildLog: BuildLog? = null
+
+    override suspend fun buildLog(): BuildLog? = lastBuildLog
 
     override suspend fun searchDependency(query: String, module: String?): List<ArtifactHit> = ctx.background {
         val e = engine()
