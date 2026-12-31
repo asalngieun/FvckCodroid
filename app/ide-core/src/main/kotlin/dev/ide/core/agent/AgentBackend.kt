@@ -225,6 +225,12 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         onTreeReplaced = ::dropUndo,
     ).tools
 
+    /** Native library builds on GitHub Actions ([NativeBuildTools]), over the same GitHub sign-in as the Git screen. */
+    private val nativeBuildTools: List<AgentTool> = NativeBuildTools(
+        gitHub = { (ctx as? dev.ide.ui.backend.IdeBackend)?.vcs as? dev.ide.core.backend.GitHubAccess },
+        projectRoot = { ctx.servicesOrNull?.workspaceRoot },
+    ).tools
+
     /** Undo restores files as they were before a turn, which is wrong once Git has replaced them. */
     private fun dropUndo() {
         checkpoints.forget()
@@ -268,7 +274,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
 
     /** The MCP server's tools write straight to the workspace: an external client's edits are not a chat turn,
      *  and recording them into one would let that turn's Undo revert someone else's work. */
-    private val mcpTools = SimpleToolRegistry(builtinTools(workspace) + ftpControlTool + moduleTools + androidTools + gitTools)
+    private val mcpTools = SimpleToolRegistry(builtinTools(workspace) + ftpControlTool + moduleTools + androidTools + gitTools + nativeBuildTools)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val log = Log.logger("ide.agent")
 
@@ -282,7 +288,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     ).tools
 
     // ask_user is the chat's alone: an MCP client has no card to answer it with.
-    private val builtinChatTools: List<AgentTool> = builtinTools(checkpoints) + ftpControlTool + moduleTools + androidTools + gitTools + debugTools + helperTools + askUser
+    private val builtinChatTools: List<AgentTool> = builtinTools(checkpoints) + ftpControlTool + moduleTools + androidTools + gitTools + nativeBuildTools + debugTools + helperTools + askUser
 
     /**
      * The chat's tools: the built-ins, then whatever the connected MCP servers and installed skills add. Read on

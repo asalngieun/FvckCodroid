@@ -72,6 +72,16 @@ import java.nio.file.Path
 internal interface GitHubAccess {
     /** Runs [body] with the client, the signed-in account's token, and the repository's owner and name. */
     suspend fun <T> gitHub(body: (client: GitHubClient, token: String, owner: String, name: String) -> T): T
+
+    /**
+     * Runs [body] with the client and the signed-in account's token, without needing a GitHub remote in the open
+     * project: for repositories the account owns elsewhere (a builder repository created for it).
+     */
+    suspend fun <T> gitHubAccount(body: (client: GitHubClient, token: String) -> T): T =
+        gitHub { client, token, _, _ -> body(client, token) }
+
+    /** The signed-in GitHub login, the owner of repositories created for the user; null when not signed in. */
+    suspend fun githubLogin(): String? = null
 }
 
 /**
@@ -625,7 +635,15 @@ internal class VcsBackend(private val ctx: BackendContext) : VcsService, GitHubA
         return withContext(Dispatchers.IO) { body(forge, token, owner, name) }
     }
 
-    // ---- repository access ---------------------------------------------------------------------
+    override suspend fun <T> gitHubAccount(body: (GitHubClient, String) -> T): T {
+        val token = activeToken() ?: throw VcsException(VcsText.of(VcsMessage.SIGN_IN_FIRST))
+        return withContext(Dispatchers.IO) { body(forge, token) }
+    }
+
+    /** The signed-in GitHub login, the owner of repositories created for the user; null when not signed in. */
+    override suspend fun githubLogin(): String? = activeAccountRecord()?.login
+
+    private fun activeAccountRecord(): VcsAccount? = store?.activeAccount()
 
     /** Open (and cache) the repository for the current project, or null when there is none. Holds [lock]. */
     private fun repositoryOrNull(): VcsRepository? {

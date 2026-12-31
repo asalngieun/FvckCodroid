@@ -44,3 +44,20 @@ data class GitHubRun(
 
 /** One job of a run, with the names of the steps that failed. */
 data class GitHubJob(val id: Long, val name: String, val status: String, val conclusion: String, val failedSteps: List<String>)
+
+/** A code-search hit: the repository, the file, and a fragment of the matching lines. */
+data class GitHubCodeHit(
+    val repo: String,
+    val path: String,
+    val fragment: String,
+    val url: String = "",
+)
+
+/** A workflow artifact: the label and the size, for listing before downloading. */
+data class GitHubArtifact(
+    val id: Long,
+    val name: String,
+    val sizeInBytes: Long,
+    val expired: Boolean,
+    val archiveDownloadUrl: String,
+)

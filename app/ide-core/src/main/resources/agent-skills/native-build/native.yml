@@ -1,0 +1,194 @@
+name: Native build
+
+# Cross-compiles native code for Android on a GitHub runner. Dispatched by the IDE's agent (tool
+# `native_build`): `native_build` starts it, `native_build fetch` collects the `.so` files.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "thirdParty: clone a source at a fixed commit. project: the caller's branch."
+        type: choice
+        options: [thirdParty, project]
+        default: thirdParty
+      url:
+        description: "Repository URL to clone (thirdParty)."
+        required: false
+        default: ""
+      sha:
+        description: "Commit of the repository to build (thirdParty); must not be blank."
+        required: false
+        default: ""
+      recipe:
+        description: "Build system: auto, cmake, ndk-build or autotools."
+        required: false
+        default: auto
+      abi:
+        description: "Android ABI to build for."
+        type: choice
+        options: [arm64-v8a, armeabi-v7a, x86_64, x86, all]
+        default: arm64-v8a
+      targets:
+        description: "CMake targets, comma-separated. Blank builds every default target."
+        required: false
+        default: ""
+      source_dir:
+        description: "Subdirectory of the repository holding the build files (blank = root)."
+        required: false
+        default: ""
+      ref:
+        description: "For project mode: the branch holding the native files."
+        required: false
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: native-${{ github.event.inputs.sha }}-${{ github.event.inputs.abi }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validate inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ inputs.recipe }}" in
+            auto|cmake|ndk-build|autotools) ;;
+            *) echo "::error::unknown recipe ${{ inputs.recipe }}"; exit 1 ;;
+          esac
+          if [ "${{ inputs.mode }}" = "project" ]; then
+            if [ -z "${{ inputs.ref }}" ]; then echo "::error::ref is required for project builds"; exit 1; fi
+          elif [ -z "${{ inputs.sha }}" ]; then
+            echo "::error::sha is required for thirdParty builds"
+            exit 1
+          fi
+
+      - name: Checkout builder
+        if: inputs.mode == 'project'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Clone third-party source
+        if: inputs.mode == 'thirdParty'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.url }}
+          ref: ${{ inputs.sha }}
+          path: native-src
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Resolve source directory and build system
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.mode }}" = "project" ]; then root="$PWD/src/main/cpp"; else root="$PWD"; fi
+          if [ "${{ inputs.mode }}" = "thirdParty" ]; then root="$PWD/native-src"; fi
+          sub="${{ inputs.source_dir }}"
+          if [ -n "$sub" ]; then root="$root/$sub"; fi
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+          recipe="${{ inputs.recipe }}"
+          if [ "$recipe" = "auto" ]; then
+            if [ -f "$root/Android.mk" ] || [ -f "$root/jni/Android.mk" ]; then recipe="ndk-build"
+            elif [ -f "$root/CMakeLists.txt" ]; then recipe="cmake"
+            elif [ -f "$root/configure" ] || [ -f "$root/configure.ac" ]; then recipe="autotools"
+            else echo "::error::no build system found (Android.mk, CMakeLists.txt or configure)"; exit 1
+            fi
+          fi
+          echo "recipe=$recipe" >> "$GITHUB_OUTPUT"
+
+      - name: Build (CMake)
+        if: steps.detect.outputs.recipe == 'cmake'
+        shell: bash
+        run: |
+          set -euo pipefail
+          abis="${{ inputs.abi }}"
+          if [ "$abis" = "all" ]; then abis="arm64-v8a armeabi-v7a x86_64 x86"; fi
+          out="$PWD/out"
+          tc="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"
+          for abi in $abis; do
+            cmake -S "${{ steps.detect.outputs.root }}" -B "build-$abi" \
+              -DCMAKE_TOOLCHAIN_FILE="$tc" \
+              -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-21 \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_FLAGS="-fPIC -O2" -DCMAKE_CXX_FLAGS="-fPIC -O2" \
+              -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+            if [ -n "${{ inputs.targets }}" ]; then
+              cmake --build "build-$abi" --config Release --target $(echo "${{ inputs.targets }}" | tr ',' ' ') -j 4
+            else
+              cmake --build "build-$abi" --config Release -j 4
+            fi
+            mkdir -p "$out/$abi"
+            find "build-$abi" -name "*.so" -type f -exec cp {} "$out/$abi/" \;
+          done
+
+      - name: Build (ndk-build)
+        if: steps.detect.outputs.recipe == 'ndk-build'
+        shell: bash
+        run: |
+          set -euo pipefail
+          abis="${{ inputs.abi }}"
+          if [ "$abis" = "all" ]; then abis="arm64-v8a armeabi-v7a x86_64 x86"; fi
+          out="$PWD/out"
+          mk="${{ steps.detect.outputs.root }}/Android.mk"
+          if [ -f "${{ steps.detect.outputs.root }}/jni/Android.mk" ]; then mk="${{ steps.detect.outputs.root }}/jni/Android.mk"; fi
+          for abi in $abis; do
+            "$ANDROID_NDK_LATEST_HOME/ndk-build" NDK_PROJECT_PATH="${{ steps.detect.outputs.root }}" \
+              APP_BUILD_SCRIPT="$mk" APP_ABI="$abi" APP_PLATFORM=android-21 -j4
+            mkdir -p "$out/$abi"
+            find "${{ steps.detect.outputs.root }}" -name "*.so" -type f -exec cp {} "$out/$abi/" \;
+          done
+
+      - name: Build (autotools)
+        if: steps.detect.outputs.recipe == 'autotools'
+        shell: bash
+        run: |
+          set -euo pipefail
+          abis="${{ inputs.abi }}"
+          if [ "$abis" = "all" ]; then abis="arm64-v8a armeabi-v7a x86_64 x86"; fi
+          out="$PWD/out"
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for abi in $abis; do
+            cd "${{ steps.detect.outputs.root }}"
+            if [ ! -f configure ]; then autoreconf -fi; fi
+            case "$abi" in
+              arm64-v8a) host=aarch64-linux-android ;;
+              armeabi-v7a) host=armv7a-linux-androideabi ;;
+              x86_64) host=x86_64-linux-android ;;
+              x86) host=i686-linux-android ;;
+            esac
+            cc=$(ls "$bin/${host}21-clang" 2>/dev/null | head -1) || true
+            cxx=$(ls "$bin/${host}21-clang++" 2>/dev/null | head -1) || true
+            if [ -z "$cc" ]; then cc="$bin/$host-clang"; cxx="$bin/$host-clang++"; fi
+            ./configure --host="$host" CC="$cc" CXX="$cxx" CFLAGS="-fPIC -O2" CXXFLAGS="-fPIC -O2" \
+              LDFLAGS="-Wl,-z,max-page-size=16384" --disable-static
+            make -j4
+            mkdir -p "$out/$abi"
+            find . -name "*.so" -type f -exec cp {} "$out/$abi/" \;
+            cd - >/dev/null
+          done
+
+      - name: Verify ELF and list output
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "--- outputs ---"
+          find out -type f | sort || true
+          if [ -d out ]; then
+            for f in $(find out -name "*.so" -type f); do
+              file "$f" || true
+              readelf -h "$f" | grep -E "Class|Machine" || true
+            done
+          fi
+
+      - name: Upload native libraries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ inputs.abi }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

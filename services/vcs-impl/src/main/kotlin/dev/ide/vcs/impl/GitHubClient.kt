@@ -151,8 +151,17 @@ class GitHubClient(
     }
 
     override fun repository(token: String, owner: String, name: String): ForgeRepo? {
-        val json = getForJson("$apiBase/repos/$owner/$name", token) as? JsonObject ?: return null
-        return json.takeIf { it.str("full_name") != null }?.toRepo()
+        // The API answers 404 for a repository the token cannot see; that is "missing", not a failure.
+        val response = call(
+            Request.Builder().url("$apiBase/repos/$owner/$name").get().apply { apiHeaders(token) }.build(),
+        )
+        response.use {
+            if (it.code == 404) return null
+            val text = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw failure(it.code, text)
+            val json = parseBody(text) as? JsonObject ?: return null
+            return json.takeIf { it.str("name") != null }?.toRepo()
+        }
     }
 
     // ---- pull requests -------------------------------------------------------------------------
@@ -275,6 +284,172 @@ class GitHubClient(
         return (json["workflow_runs"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map { it.toRun() }
     }
 
+    /** The runs of one workflow file (for example `native.yml`), newest first. */
+    fun workflowRuns(token: String, owner: String, name: String, workflow: String, branch: String = "", perPage: Int = 10): List<GitHubRun> {
+        val filter = if (branch.isBlank()) "" else "&branch=${encode(branch)}"
+        val json = getObject("$apiBase/repos/$owner/$name/actions/workflows/${encode(workflow)}/runs?per_page=$perPage$filter", token)
+        return (json["workflow_runs"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map { it.toRun() }
+    }
+
+    /** Start a workflow's `workflow_dispatch` trigger with [inputs]. The run id it returns is 0 when the API
+     *  answers only with the dispatch status (a fresh run is not visible in the list for a moment). */
+    fun dispatchWorkflow(token: String, owner: String, name: String, workflow: String, ref: String, inputs: Map<String, String>): Long {
+        val payload = buildString {
+            append("{\"ref\":").append(quote(ref)).append(",\"inputs\":{")
+            inputs.entries.forEachIndexed { i, (k, v) ->
+                if (i > 0) append(',')
+                append(quote(k)).append(':').append(quote(v))
+            }
+            append("}}")
+        }
+        val response = call(
+            Request.Builder().url("$apiBase/repos/$owner/$name/actions/workflows/${encode(workflow)}/dispatches")
+                .post(payload.toRequestBody(JSON_MEDIA)).apply { apiHeaders(token) }.build(),
+        )
+        response.use {
+            val text = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw failure(it.code, text)
+        }
+        return 0L
+    }
+
+    /** The artifacts of run [id], newest first. */
+    fun runArtifacts(token: String, owner: String, name: String, id: Long): List<GitHubArtifact> {
+        val json = getObject("$apiBase/repos/$owner/$name/actions/runs/$id/artifacts?per_page=100", token)
+        return (json["artifacts"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map {
+            GitHubArtifact(
+                id = it.long("id") ?: 0L,
+                name = it.str("name").orEmpty(),
+                sizeInBytes = it.long("size_in_bytes") ?: 0L,
+                expired = it.bool("expired") ?: false,
+                archiveDownloadUrl = it.str("archive_download_url").orEmpty(),
+            )
+        }
+    }
+
+    /** Download a run artifact (a zip) to [out]. The archive URL redirects to storage where the token is not sent. */
+    fun downloadArtifact(token: String, owner: String, name: String, artifactId: Long, out: java.nio.file.Path) {
+        val request = Request.Builder()
+            .url("$apiBase/repos/$owner/$name/actions/artifacts/$artifactId/zip").get().apply { apiHeaders(token) }.build()
+        call(request).use { response ->
+            if (!response.isSuccessful) throw failure(response.code, response.body?.string().orEmpty())
+            val body = response.body ?: throw VcsException(msg(VcsMessage.GH_UNREADABLE))
+            java.nio.file.Files.newOutputStream(out).use { output ->
+                body.byteStream().use { it.copyTo(output) }
+            }
+        }
+    }
+
+    // ---- repository contents and branches ------------------------------------------------------
+
+    /** The commit sha at the head of branch [branch], or null when the branch does not exist. */
+    fun branchHead(token: String, owner: String, name: String, branch: String): String? {
+        val response = call(
+            Request.Builder().url("$apiBase/repos/$owner/$name/branches/${branch.split('/').joinToString("/") { encode(it) }}")
+                .get().apply { apiHeaders(token) }.build(),
+        )
+        response.use {
+            if (it.code == 404) return null
+            val text = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw failure(it.code, text)
+            val json = parseBody(text) as? JsonObject ?: return null
+            return (json["commit"] as? JsonObject)?.str("sha")
+        }
+    }
+
+    /** Create branch [branch] at [sha] on the remote. */
+    fun createBranch(token: String, owner: String, name: String, branch: String, sha: String): Boolean {
+        val payload = "{\"ref\":${quote("refs/heads/$branch")},\"sha\":${quote(sha)}}"
+        val response = call(
+            Request.Builder().url("$apiBase/repos/$owner/$name/git/refs")
+                .post(payload.toRequestBody(JSON_MEDIA)).apply { apiHeaders(token) }.build(),
+        )
+        response.use {
+            val text = it.body?.string().orEmpty()
+            if (it.isSuccessful) return true
+            // 422: the branch already exists.
+            if (it.code == 422) return false
+            throw failure(it.code, text)
+        }
+    }
+
+    /** Delete branch [branch] on the remote. */
+    fun deleteBranch(token: String, owner: String, name: String, branch: String) {
+        val response = call(
+            Request.Builder().url("$apiBase/repos/$owner/$name/git/refs/heads/${branch.split('/').joinToString("/") { encode(it) }}")
+                .delete().apply { apiHeaders(token) }.build(),
+        )
+        response.use {
+            if (it.isSuccessful || it.code == 404) return
+            throw failure(it.code, it.body?.string().orEmpty())
+        }
+    }
+    /**
+     * Put [content] at [path] on branch [branch], creating [path] when it does not exist. [sha] is the blob's current
+     * sha when updating an existing file; null when creating it. Returns the commit sha GitHub reports.
+     */
+    fun putFile(
+        token: String,
+        owner: String,
+        name: String,
+        path: String,
+        branch: String,
+        message: String,
+        contentBase64: String,
+        sha: String?,
+    ): String {
+        val payload = buildString {
+            append("{\"message\":").append(quote(message)).append(",\"branch\":").append(quote(branch))
+            append(",\"content\":").append(quote(contentBase64))
+            if (sha != null) append(",\"sha\":").append(quote(sha))
+            append('}')
+        }
+        val encoded = path.split('/').joinToString("/") { encode(it) }
+        val json = putForJson("$apiBase/repos/$owner/$name/contents/$encoded", payload, token)
+        json.errorMessage()?.let { throw VcsException(it) }
+        return ((json["commit"] as? JsonObject)?.str("sha")).orEmpty()
+    }
+
+    /** The blob sha of [path] on [branch], or null when the file does not exist there. */
+    fun fileSha(token: String, owner: String, name: String, path: String, branch: String): String? {
+        val encoded = path.split('/').joinToString("/") { encode(it) }
+        val response = call(
+            Request.Builder().url("$apiBase/repos/$owner/$name/contents/$encoded?ref=${encode(branch)}")
+                .get().apply { apiHeaders(token) }.build(),
+        )
+        response.use {
+            if (it.code == 404) return null
+            val text = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw failure(it.code, text)
+            val json = parseBody(text) as? JsonObject ?: return null
+            return json.str("sha")
+        }
+    }
+
+    // ---- search --------------------------------------------------------------------------------
+
+    /** Repositories matching a GitHub search query ([query] is the raw GitHub search syntax). */
+    fun searchRepositories(token: String, query: String, perPage: Int = 20): List<ForgeRepo> {
+        val json = getObject("$apiBase/search/repositories?q=${encode(query)}&per_page=$perPage", token)
+        return (json["items"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map { it.toRepo() }
+    }
+
+    /** Code hits for [query]; [repo] limits the search to `owner/name`. Needs a token that can read code search. */
+    fun searchCode(token: String, query: String, repo: String = "", perPage: Int = 20): List<GitHubCodeHit> {
+        val q = if (repo.isBlank()) query else "$query repo:$repo"
+        val json = getObject("$apiBase/search/code?q=${encode(q)}&per_page=$perPage", token)
+        return (json["items"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map {
+            val r = it["repository"] as? JsonObject
+            GitHubCodeHit(
+                repo = r?.str("full_name").orEmpty(),
+                path = it.str("path").orEmpty(),
+                fragment = "",
+                url = it.str("html_url").orEmpty(),
+            )
+        }
+    }
+
+
     fun run(token: String, owner: String, name: String, id: Long): GitHubRun =
         getObject("$apiBase/repos/$owner/$name/actions/runs/$id", token).toRun()
 
@@ -340,6 +515,11 @@ class GitHubClient(
 
     private fun postForJson(url: String, body: okhttp3.RequestBody, token: String?): JsonObject {
         val request = Request.Builder().url(url).post(body).apply { apiHeaders(token) }.build()
+        return execute(request) as? JsonObject ?: JsonObject(emptyMap())
+    }
+
+    private fun putForJson(url: String, payload: String, token: String?): JsonObject {
+        val request = Request.Builder().url(url).put(payload.toRequestBody(JSON_MEDIA)).apply { apiHeaders(token) }.build()
         return execute(request) as? JsonObject ?: JsonObject(emptyMap())
     }
 
@@ -470,7 +650,7 @@ class GitHubClient(
          * What the device grant asks for: `repo` covers clone, push, and pull requests over private
          * repositories; `read:user` identifies the signed-in account for the UI.
          */
-        const val SCOPES: String = "repo read:user"
+        const val SCOPES: String = "repo read:user workflow"
 
         private const val USER_AGENT = "CodeAssist"
 

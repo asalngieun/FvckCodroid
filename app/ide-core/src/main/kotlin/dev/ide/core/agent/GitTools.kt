@@ -211,14 +211,20 @@ internal class GitTools(
             "description, changed files with patches, conversation and review comments. issues: open ones, or matching " +
             "query (state: open, closed, all). issue (number): the issue and its comments. runs: recent GitHub Actions " +
             "runs, of one branch when given. run (run_id): its jobs, with the end of each failed job's log. " +
-            "repositories: the user's own, or matching query.",
+            "repositories: the user's own, or matching query. search_repositories (query): GitHub-wide repository " +
+            "search, for finding a library's source. search_code (query, repo): code matches, optionally inside one " +
+            "repository.",
         parameters = toolSchema {
-            string("action", "What to read.", enum = listOf("pull_requests", "pull_request", "issues", "issue", "runs", "run", "repositories"))
+            string(
+                "action", "What to read.",
+                enum = listOf("pull_requests", "pull_request", "issues", "issue", "runs", "run", "repositories", "search_repositories", "search_code"),
+            )
             integer("number", "The pull request or issue.", required = false)
             string("run_id", "The run, from runs.", required = false)
-            string("query", "Words to search for.", required = false)
+            string("query", "Words to search for, or GitHub search syntax.", required = false)
             string("state", "For issues.", required = false, enum = listOf("open", "closed", "all"))
             string("branch", "For runs.", required = false)
+            string("repo", "For search_code: limit to owner/name.", required = false)
         },
         mutating = false,
         summary = { "github ${it.optString("action").orEmpty().replace('_', ' ')} ${it.optInt("number") ?: it.optString("run_id") ?: it.optString("query").orEmpty()}".trim() },
@@ -234,6 +240,22 @@ internal class GitTools(
         val hub = gitHub() ?: return@tool error(NO_GIT)
         val number = args.optInt("number")
         if (action in NEEDS_NUMBER && number == null) return@tool error("$action needs number.")
+        if (action == "search_repositories" || action == "search_code") {
+            val query = args.optString("query")?.trim().orEmpty()
+            if (query.isEmpty()) return@tool error("$action needs query.")
+            val repo = args.optString("repo")?.trim().orEmpty()
+            val text = hub.gitHubAccount { c, t ->
+                if (action == "search_repositories") {
+                    c.searchRepositories(t, query).joinToString("\n") {
+                        "${it.fullName}${if (it.stars > 0) " (${it.stars} stars)" else ""} ${it.language} ${it.description} ${it.cloneUrl}".trim()
+                    }.ifEmpty { "No repositories matched." }
+                } else {
+                    c.searchCode(t, query, repo).joinToString("\n") { "${it.repo} ${it.path} ${it.url}".trim() }
+                        .ifEmpty { "No code matched." }
+                }
+            }
+            return@tool ok(quoted(bounded(text)))
+        }
         val text = when (action) {
             "pull_requests" -> hub.gitHub { c, t, o, n -> c.pullRequests(t, o, n) }
                 .joinToString("\n") { "#${it.number} ${it.title} (${it.headBranch} into ${it.baseBranch}, by ${it.author})${if (it.draft) " [draft]" else ""}" }

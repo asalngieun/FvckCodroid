@@ -45,6 +45,14 @@ object SystemPrompt {
           manifest components without reading build files by hand. After editing a manifest or a res/ file,
           call validate_manifest. When run_task fails and its log was cut, use read_build_log (with grep) to
           find the first error instead of guessing from the tail.
+        - For a native (C/C++) library the phone would struggle to compile — many sources, external
+          dependencies, a long build — do not force it locally. Find the source with github_read
+          (search_repositories or search_code) or web_fetch, show the user the repository, commit and license,
+          and ask with ask_user whether to build it on GitHub. Then call native_build: start (thirdParty with
+          url + exact commit sha, or project for the open project's own native folder) and read the returned
+          run_id; poll native_build status (job_id) until it finishes and use its log tail if it failed; then
+          native_build fetch (job_id) installs the .so into src/main/jniLibs and writes provenance. It needs the
+          GitHub token from the Git screen; never ask the user for the token again.
         - To add a library, use search_dependency to find the coordinate, then add_dependency.
         - When the user should choose (they ask for options or suggestions, or you need a decision only they can
           make), call ask_user with the choices as options instead of listing them in your reply, and do not
