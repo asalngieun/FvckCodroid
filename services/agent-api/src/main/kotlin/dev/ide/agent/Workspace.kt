@@ -31,6 +31,10 @@ interface AgentWorkspace {
         regex: Boolean = false,
         caseSensitive: Boolean = false,
         limit: Int = 100,
+        // Glob patterns (e.g. `*.kt`, `app/**`) a file's workspace-relative path must match; empty allows all.
+        include: List<String> = emptyList(),
+        // Glob patterns a file's path must not match; empty excludes nothing.
+        exclude: List<String> = emptyList(),
     ): List<TextMatch>
 
     suspend fun findSymbol(query: String, limit: Int = 50): List<SymbolHit>

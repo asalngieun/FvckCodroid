@@ -609,7 +609,7 @@ class AgentLoop(
         coroutineScope {
             calls.forEachIndexed { i, call ->
                 val tool = tools.find(call.name)
-                if (tool != null && !tool.mutating) {
+                if (tool != null && !tool.requiresApproval) {
                     launch { results[i] = executeCall(call, sink) }
                 }
             }
@@ -631,7 +631,7 @@ class AgentLoop(
         val summary = runCatching { tool.summarize(args) }.getOrDefault(call.name)
         sink.emit(AgentEvent.ToolCallStarted(call.id, call.name, summary, input = call.arguments))
 
-        if (tool.mutating) {
+        if (tool.requiresApproval) {
             // Ask with the change itself in hand when the tool can say what it would do, so the prompt shows a
             // diff rather than only a path. Skipped in modes that never ask.
             val preview = if (gate.mode == PermissionMode.ASK_EACH) runCatching { tool.preview(args) }.getOrDefault(emptyList()) else emptyList()
@@ -639,7 +639,7 @@ class AgentLoop(
             if (!allowed) {
                 val reason = when (gate.mode) {
                     PermissionMode.PLAN_ONLY ->
-                        "Plan-only mode is active, so file changes are disabled. Describe the change instead of applying it."
+                        "Plan-only mode is active, so tools that change files or reach the network are disabled. Describe the change instead of applying it."
                     else -> "The user declined this change."
                 }
                 sink.emit(AgentEvent.ToolCallDenied(call.id, reason))

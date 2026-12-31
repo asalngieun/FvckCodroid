@@ -84,6 +84,9 @@ internal class AgentSessionStore(private val root: () -> Path?) {
         }
         return runCatching {
             Files.createDirectories(dir)
+            // Keep saved conversations out of the user's commits: they can hold pasted code and paths.
+            val ignore = dir.resolve(".gitignore")
+            if (!Files.exists(ignore)) ignore.writeText("*\n!.gitignore\n")
             val target = dir.resolve("$id.json")
             val temp = dir.resolve("$id.json.tmp")
             temp.writeText(body.toString())

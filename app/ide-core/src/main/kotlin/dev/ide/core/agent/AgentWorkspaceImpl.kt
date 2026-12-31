@@ -127,23 +127,41 @@ internal class IdeAgentWorkspace(private val ctx: BackendContext) : AgentWorkspa
         regex: Boolean,
         caseSensitive: Boolean,
         limit: Int,
+        include: List<String>,
+        exclude: List<String>,
     ): List<TextMatch> = ctx.background {
-        engine().search.findInFiles(
+        val e = engine()
+        val root = e.workspaceRoot
+        e.search.findInFiles(
             query,
             UiSearchOptions(regex = regex, wholeWord = false, caseSensitive = caseSensitive),
             limit,
+            filter = { filePath ->
+                val relative = runCatching {
+                    root.relativize(Paths.get(filePath)).toString()
+                }.getOrDefault(filePath).replace('\\', '/')
+                dev.ide.agent.PathGlobs.allows(relative, include, exclude)
+            },
         ).map { TextMatch(it.filePath, it.line, it.col, it.lineText) }
     }
 
     override suspend fun findSymbol(query: String, limit: Int): List<SymbolHit> = ctx.background {
         val search = engine().search
-        val symbols = search.findSymbols(query, limit).map {
-            SymbolHit(it.name, it.kind, it.path, 0)
+        val symbols = search.findSymbols(query, limit).map { found ->
+            SymbolHit(found.name, found.kind, found.path, lineOfOffset(found.path, found.offset))
         }
         val members = search.searchMembers(query, (limit - symbols.size).coerceAtLeast(0)).map {
             SymbolHit(it.name, it.kind, null, 0)
         }
         (symbols + members).take(limit)
+    }
+
+    /** 1-based line of [offset] in [filePath]'s current text, or 0 when the file cannot be read. */
+    private suspend fun lineOfOffset(filePath: String?, offset: Int): Int {
+        if (filePath.isNullOrBlank()) return 0
+        val text = runCatching { engine().readCurrentText(path(filePath)) }.getOrNull() ?: return 0
+        if (offset <= 0) return 1
+        return text.substring(0, offset.coerceAtMost(text.length)).count { it == '\n' } + 1
     }
 
     override suspend fun diagnostics(path: String): List<DiagnosticInfo> = ctx.background {

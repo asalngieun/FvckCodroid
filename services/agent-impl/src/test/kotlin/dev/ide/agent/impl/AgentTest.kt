@@ -63,7 +63,14 @@ internal class FakeWorkspace(private val files: MutableMap<String, String> = mut
     override suspend fun readFile(path: String, startLine: Int?, endLine: Int?): String =
         files[path] ?: throw IllegalArgumentException("no such file: $path")
     override suspend fun listDir(path: String): List<WorkspaceEntry> = emptyList()
-    override suspend fun searchText(query: String, regex: Boolean, caseSensitive: Boolean, limit: Int): List<TextMatch> = emptyList()
+    override suspend fun searchText(
+        query: String,
+        regex: Boolean,
+        caseSensitive: Boolean,
+        limit: Int,
+        include: List<String>,
+        exclude: List<String>,
+    ): List<TextMatch> = emptyList()
     override suspend fun findSymbol(query: String, limit: Int): List<SymbolHit> = emptyList()
     override suspend fun diagnostics(path: String): List<DiagnosticInfo> = emptyList()
     override suspend fun projectOverview(): ProjectOverview = ProjectOverview("test", listOf(ModuleInfo("app", "java", "17", emptyList(), emptyList())))

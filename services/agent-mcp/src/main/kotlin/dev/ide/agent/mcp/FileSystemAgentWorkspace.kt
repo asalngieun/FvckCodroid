@@ -69,7 +69,14 @@ class FileSystemAgentWorkspace(
         }
     }
 
-    override suspend fun searchText(query: String, regex: Boolean, caseSensitive: Boolean, limit: Int): List<TextMatch> {
+    override suspend fun searchText(
+        query: String,
+        regex: Boolean,
+        caseSensitive: Boolean,
+        limit: Int,
+        include: List<String>,
+        exclude: List<String>,
+    ): List<TextMatch> {
         val pattern = if (regex) Regex(query, if (caseSensitive) setOf() else setOf(RegexOption.IGNORE_CASE))
         else Regex(Regex.escape(query), if (caseSensitive) setOf() else setOf(RegexOption.IGNORE_CASE))
         val matches = ArrayList<TextMatch>()
@@ -80,7 +87,8 @@ class FileSystemAgentWorkspace(
             }.forEach { file ->
                 if (matches.size >= limit) return@forEach
                 if (Files.size(file) > maxFileBytes) return@forEach
-                val relative = root.relativize(file).toString()
+                val relative = root.relativize(file).toString().replace('\\', '/')
+                if (!dev.ide.agent.PathGlobs.allows(relative, include, exclude)) return@forEach
                 Files.readAllLines(file, StandardCharsets.UTF_8).forEachIndexed { index, line ->
                     if (matches.size >= limit) return@forEachIndexed
                     if (pattern.containsMatchIn(line)) {

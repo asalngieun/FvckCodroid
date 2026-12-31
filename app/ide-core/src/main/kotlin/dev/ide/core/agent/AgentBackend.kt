@@ -96,7 +96,7 @@ import kotlin.io.path.readText
 /**
  * [AgentService] over the agent engine (agent-impl). Owns the chat transcript state, the per-session agent
  * loop, and the write-permission gate; bring-your-own-key provider configuration is read from the "AI"
- * settings page's preferences (persisted plaintext, matching the keystore-password posture). See
+ * settings page's preferences (encrypted at rest by [SecretBox]). See
  * docs/agentic-coding.md.
  */
 internal class AgentBackend(private val ctx: BackendContext) : AgentService {
@@ -160,7 +160,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         val usable = if (selected == GATEWAY) {
             !pref("gatewayBaseUrl").isNullOrBlank()
         } else {
-            !pref(keyField(selected)).isNullOrBlank() || backupKeys(selected).isNotEmpty()
+            !pref(keyField(selected))?.let(::openSecret).isNullOrBlank() || backupKeys(selected).isNotEmpty()
         }
         if (!usable) manager.setPreference("settings.$AI_PAGE.provider", FREE_AI)
     }
@@ -414,6 +414,26 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
 
     private fun pref(key: String): String? =
         ctx.manager?.preference("settings.$AI_PAGE.$key")?.takeIf { it.isNotBlank() }
+
+    /**
+     * Encrypts provider keys before they go into the preferences file. Null when no application home is
+     * available (tests), where preferences are not persisted anyway.
+     */
+    private val secretBox: SecretBox? by lazy {
+        ctx.manager?.sharedRoot?.let { SecretBox(it.resolve("agent-secret.key")) }
+    }
+
+    /** Seals [value] for storage; blank stays blank and a missing key ring falls back to plaintext. */
+    private fun sealSecret(value: String): String =
+        value.takeIf { it.isBlank() }
+            ?: secretBox?.let { runCatching { it.seal(value) }.getOrDefault(value) }
+            ?: value
+
+    /** Opens a stored secret; legacy plaintext passes through, an undecryptable value reads as empty. */
+    private fun openSecret(value: String): String =
+        value.takeIf { it.isBlank() }
+            ?: secretBox?.let { runCatching { it.open(value) }.getOrDefault("") }
+            ?: value
 
     private fun prefInt(key: String): Int? = pref(key)?.toIntOrNull()
 
@@ -709,7 +729,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
             return ResolvedConfig(
                 selectedId = GATEWAY,
                 clientProviderId = "openai",
-                apiKey = pref("gatewayKey"),
+                apiKey = pref("gatewayKey")?.let(::openSecret),
                 model = route?.model ?: pref("gatewayModel").orEmpty(),
                 baseUrl = pref("gatewayBaseUrl"),
                 caCertificatePem = pref("gatewayCaCert"),
@@ -724,8 +744,9 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
             // in for it while signed in, which is what makes the config "ready" and the key pool non-empty.
             apiKey = when {
                 selected == FREE_AI -> FREE_AI_SESSION_KEY.takeIf { freeAiCredits.signedIn() }
-                keylessPluginProvider(selected) -> pref(keyField(selected))?.takeIf { it.isNotBlank() } ?: KEYLESS_PLUGIN_KEY
-                else -> pref(keyField(selected))
+                keylessPluginProvider(selected) ->
+                    pref(keyField(selected))?.let(::openSecret)?.takeIf { it.isNotBlank() } ?: KEYLESS_PLUGIN_KEY
+                else -> pref(keyField(selected))?.let(::openSecret)
             },
             model = route?.model ?: chosenModel(selected) ?: preferredModels[selected] ?: provider?.defaultModel.orEmpty(),
             baseUrl = null,
@@ -735,7 +756,8 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
 
     /** [providerId]'s backup keys, stored one per line beside its main key. */
     private fun backupKeys(providerId: String): List<String> =
-        pref("${keyField(providerId)}.backups")?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        pref("${keyField(providerId)}.backups")?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.map(::openSecret)?.filter { it.isNotEmpty() }.orEmpty()
 
     /**
      * The model the user picked for [providerId], or null to let the provider choose. Picks are stored per
@@ -949,7 +971,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
                 p.models.map { UiAgentModel(it.id, it.displayName) },
                 p.defaultModel,
                 apiKey = if (p.id == FREE_AI) FREE_AI_SESSION_KEY.takeIf { freeAiCredits.signedIn() }.orEmpty()
-                else pref(keyField(p.id)).orEmpty(),
+                else pref(keyField(p.id))?.let(::openSecret).orEmpty(),
                 backupKeys = if (p.id == FREE_AI) emptyList() else backupKeys(p.id),
                 keyPlaceholder = p.credentials.keyPlaceholder,
                 keyUrl = p.credentials.keyUrl,
@@ -958,7 +980,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         // A synthetic "Custom gateway" entry (OpenAI-compatible endpoint); its client is the OpenAI provider.
         val gateway = UiAgentProvider(
             GATEWAY, "Custom gateway", emptyList(), "",
-            apiKey = pref("gatewayKey").orEmpty(),
+            apiKey = pref("gatewayKey")?.let(::openSecret).orEmpty(),
             backupKeys = backupKeys(GATEWAY),
         )
         val configured = cfg.ready
@@ -1016,13 +1038,13 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
 
     override fun setProviderKey(providerId: String, key: String) {
         fallback.clear()
-        ctx.manager?.setPreference("settings.$AI_PAGE.${keyField(providerId)}", key)
+        ctx.manager?.setPreference("settings.$AI_PAGE.${keyField(providerId)}", sealSecret(key))
         resetLoop()
     }
 
     override fun setProviderBackupKeys(providerId: String, keys: List<String>) {
         fallback.clear()
-        val joined = keys.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        val joined = keys.map { it.trim() }.filter { it.isNotEmpty() }.map(::sealSecret).joinToString("\n")
         ctx.manager?.setPreference("settings.$AI_PAGE.${keyField(providerId)}.backups", joined)
         resetLoop()
     }
@@ -1038,7 +1060,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     override suspend fun fetchGatewayModels(): List<UiAgentModel>? {
         val base = pref("gatewayBaseUrl")?.takeIf { it.isNotBlank() } ?: return null
         val provider = registry.provider("openai") ?: return null
-        val config = ProviderConfig(pref("gatewayKey")?.trim().orEmpty(), base, pref("gatewayCaCert"))
+        val config = ProviderConfig(pref("gatewayKey")?.let(::openSecret)?.trim().orEmpty(), base, pref("gatewayCaCert"))
         val fetched = withContext(Dispatchers.IO) { runCatching { provider.listModels(config) }.getOrNull() }
         // The client answers with its own built-in list when the endpoint could not be read; that is not the
         // gateway's list, so it is reported as a failure.
@@ -1362,8 +1384,10 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
                 provider.managesContext -> HistoryCompactor.serverManaged()
                 else -> HistoryCompactor()
             },
-            autoCompactChars = if (cfg.selectedId == FREE_AI) FREE_AI_COMPACT_CHARS else null,
-            autoCompactTokens = if (cfg.selectedId == FREE_AI) FREE_AI_COMPACT_TOKENS else null,
+            // Every provider gets the same guard: once the prompt is expected past the threshold the earlier
+            // part is summarized and the turn carries on, so a long session does not hit a context-window error.
+            autoCompactChars = DEFAULT_COMPACT_CHARS,
+            autoCompactTokens = DEFAULT_COMPACT_TOKENS,
             pacer = pacerFor(cfg, model),
             checkpoints = checkpoints,
             fallbackReady = fallbackReady,
@@ -2118,16 +2142,16 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
          */
         private const val FREE_AI_IMAGE_BYTES = 6_000_000
         /**
-         * Free tier: the next prompt is expected past this many tokens, it is summarized and carries on. Well under the
-         * proxy's own clearing (90K), which re-writes the cache on every step once it starts, and under the 100K line
-         * past which Haiku 5.5 bills 5x. A step rarely adds more than 20K.
+         * The next prompt is expected past this many tokens, so it is summarized and the turn carries on. Chosen to
+         * sit well under the context window of the models this IDE targets, and under the free proxy's own clearing
+         * (90K), which re-writes the cache on every step once it starts.
          */
-        private const val FREE_AI_COMPACT_TOKENS = 70_000
+        private const val DEFAULT_COMPACT_TOKENS = 70_000
         /**
-         * Free tier: the same, by characters, before the provider has reported a prompt size (a fresh or restored
-         * conversation). Code runs about 3 characters a token, so this is roughly [FREE_AI_COMPACT_TOKENS].
+         * The same threshold by characters, used before the provider has reported a prompt size (a fresh or
+         * restored conversation). Code runs about 3 characters a token, so this is roughly [DEFAULT_COMPACT_TOKENS].
          */
-        private const val FREE_AI_COMPACT_CHARS = 210_000
+        private const val DEFAULT_COMPACT_CHARS = 210_000
         private const val AUTO_COMPACTED =
             "The conversation got long, so its earlier part was summarized to keep going. Details from before may be shorter now."
 

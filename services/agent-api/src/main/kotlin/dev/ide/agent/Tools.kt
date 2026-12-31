@@ -57,6 +57,12 @@ interface AgentTool {
     /** Whether the tool changes project state. Mutating tools are permission-gated by the loop. */
     val mutating: Boolean get() = false
 
+    /**
+     * Whether the loop must ask the user before running this tool. Defaults to [mutating], so read-only tools
+     * that reach outside the project (a network fetch) can opt in without pretending to write files.
+     */
+    val requiresApproval: Boolean get() = mutating
+
     /** A short human-readable summary of a pending call, shown in the permission prompt and transcript. */
     fun summarize(args: ToolArgs): String = spec.name
 

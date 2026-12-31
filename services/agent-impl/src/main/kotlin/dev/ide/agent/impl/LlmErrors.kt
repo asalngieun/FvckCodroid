@@ -280,7 +280,7 @@ internal object LlmErrors {
             LlmErrorKind.NOT_FOUND -> "The selected model isn't available. Pick another model.$tail"
             LlmErrorKind.ENDPOINT_NOT_FOUND -> "Nothing was found at this address (HTTP 404).$tail"
             LlmErrorKind.CONTEXT_LENGTH ->
-                "This conversation is too long for the model's context window. Start a new chat or shorten it.$tail"
+                "This conversation is too long for the model's context window. Run /compact to summarize it, or start a new chat.$tail"
             LlmErrorKind.INVALID_REQUEST ->
                 detail?.takeIf { it.isNotBlank() }?.take(MAX_DETAIL) ?: "The provider rejected the request."
             LlmErrorKind.UNKNOWN ->

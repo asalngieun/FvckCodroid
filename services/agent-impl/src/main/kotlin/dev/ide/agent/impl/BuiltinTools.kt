@@ -52,11 +52,13 @@ fun builtinTools(ws: AgentWorkspace): List<AgentTool> = listOf(
 
     tool(
         name = "search_text",
-        description = "Search file contents across the project and return matching locations.",
+        description = "Search file contents across the project and return matching locations. Narrow the search with include/exclude globs on a large project.",
         parameters = toolSchema {
             string("query", "Text or regular expression to find.")
             boolean("regex", "Treat the query as a regular expression.", required = false)
             boolean("case_sensitive", "Match case-sensitively.", required = false)
+            stringArray("include", "Glob patterns a file path must match (e.g. \"*.kt\", \"app/**\"). Optional.", required = false)
+            stringArray("exclude", "Glob patterns a file path must not match (e.g. \"build/**\"). Optional.", required = false)
         },
         summary = { "search \"${it.optString("query").orEmpty()}\"" },
     ) { args ->
@@ -64,6 +66,8 @@ fun builtinTools(ws: AgentWorkspace): List<AgentTool> = listOf(
             query = args.string("query"),
             regex = args.optBoolean("regex") ?: false,
             caseSensitive = args.optBoolean("case_sensitive") ?: false,
+            include = args.stringList("include"),
+            exclude = args.stringList("exclude"),
         )
         if (matches.isEmpty()) ToolExecutionResult.ok("No matches.")
         else ToolExecutionResult.ok(capped(matches, "matches") { "${it.path}:${it.line}:${it.column}: ${it.lineText.trim()}" })
@@ -78,7 +82,7 @@ fun builtinTools(ws: AgentWorkspace): List<AgentTool> = listOf(
         val hits = ws.findSymbol(args.string("query"))
         if (hits.isEmpty()) ToolExecutionResult.ok("No symbols found.")
         else ToolExecutionResult.ok(capped(hits, "symbols") { hit ->
-            "${hit.kind} ${hit.name}" + (hit.path?.let { "  $it:${hit.line}" } ?: "")
+            "${hit.kind} ${hit.name}" + (hit.path?.let { if (hit.line > 0) "  $it:${hit.line}" else "  $it" } ?: "")
         })
     },
 
@@ -432,6 +436,8 @@ fun builtinTools(ws: AgentWorkspace): List<AgentTool> = listOf(
             string("url", "The absolute http(s) URL to fetch.")
             integer("max_chars", "Maximum characters to return (default 20000).", required = false)
         },
+        // Reaches the network on the model's behalf, so the user approves each fetch unless edits are auto-accepted.
+        requiresApproval = true,
         summary = { "fetch ${it.optString("url").orEmpty()}" },
     ) { args ->
         val url = args.string("url")
@@ -769,12 +775,14 @@ private fun tool(
     description: String,
     parameters: String,
     mutating: Boolean = false,
+    requiresApproval: Boolean = mutating,
     summary: (ToolArgs) -> String = { name },
     preview: (suspend (ToolArgs) -> List<FileChange>)? = null,
     action: suspend (ToolArgs) -> ToolExecutionResult,
 ): AgentTool = object : AgentTool {
     override val spec: ToolSpec = ToolSpec(name, description, parameters)
     override val mutating: Boolean = mutating
+    override val requiresApproval: Boolean = requiresApproval
     override fun summarize(args: ToolArgs): String = summary(args)
     override suspend fun preview(args: ToolArgs): List<FileChange> =
         preview?.let { runCatching { it(args) }.getOrNull() }.orEmpty()

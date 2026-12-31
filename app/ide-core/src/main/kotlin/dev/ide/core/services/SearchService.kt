@@ -75,7 +75,13 @@ internal class SearchService(
      * editor overlay when a file is open (so unsaved edits are searched), else disk. Skips binary/oversized
      * files. Returns up to [limit] matches.
      */
-    fun findInFiles(query: String, options: UiSearchOptions, limit: Int): List<UiTextMatch> {
+    fun findInFiles(
+        query: String,
+        options: UiSearchOptions,
+        limit: Int,
+        /** Only files whose absolute path passes this predicate are read; defaults to all files. */
+        filter: (String) -> Boolean = { true },
+    ): List<UiTextMatch> {
         if (query.isBlank()) return emptyList()
         val regex = buildSearchRegex(query, options) ?: return emptyList()
         val out = ArrayList<UiTextMatch>()
@@ -87,6 +93,7 @@ internal class SearchService(
                 for (file in files) {
                     val abs = file.toAbsolutePath().normalize()
                     if (!seen.add(abs.toString())) continue
+                    if (!filter(abs.toString())) continue
                     if (isLikelyBinary(abs)) continue
                     val text = ctx.overlayText(abs) ?: runCatching { file.readText() }.getOrNull()
                     ?: continue
