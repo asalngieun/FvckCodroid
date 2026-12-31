@@ -68,26 +68,29 @@ class AdController(
     )
         private set
 
-    /** Ads render only when the host has an ad network AND the user hasn't turned them off. */
-    val adsActive: Boolean get() = host.available && adsEnabled
+    /**
+     * Ads are disabled in this build: the AdMob SDK and every mediation network were removed, so no host can
+     * serve an ad. Kept as a constant false so every call site (slots, interstitials, banners) collapses.
+     */
+    val adsActive: Boolean get() = false
 
     /** Full-screen ads show only while ads are active AND the user hasn't turned full-screen ones off. */
-    val interstitialsActive: Boolean get() = adsActive && interstitialsEnabled
+    val interstitialsActive: Boolean get() = false
 
-    /** Whether to show the ad on/off control (only where an ad network exists — i.e. Android, not desktop). */
-    val manageable: Boolean get() = host.available
+    /** Whether to show the ad on/off control (only where an ad network exists). No network exists here. */
+    val manageable: Boolean get() = false
 
     /**
      * Whether to surface a persistent "Manage ad consent" entry (UMP privacy options, EEA/UK). Reads the host's
      * observable consent state, so a screen that reads this inside composition recomposes once consent resolves.
      */
-    val privacyOptionsRequired: Boolean get() = host.privacyOptionsRequired
+    val privacyOptionsRequired: Boolean get() = false
 
     /** Open the host's ad consent / privacy-options form. Call only when [privacyOptionsRequired]. */
     fun showPrivacyOptions() = host.showPrivacyOptions()
 
     /** Whether the host can open the ad debugging panel (developer builds). */
-    val adInspectorAvailable: Boolean get() = host.adInspectorAvailable
+    val adInspectorAvailable: Boolean get() = false
 
     fun openAdInspector() = host.openAdInspector()
 
