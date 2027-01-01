@@ -78,7 +78,7 @@ class CodeAssistPluginTemplate(
      * [PLUGIN_SPI_VERSION] names is often not there yet, while JitPack builds every tag. The tag is the IDE's own
      * version, since a release is tagged with the SPI it carries. A build without one asks for the branch head.
      */
-    private fun spiRef(): String = hostVersion()?.takeIf { it.isNotBlank() } ?: "main-SNAPSHOT"
+    private fun spiRef(): String = PLUGIN_SPI_VERSION
 
     override fun repositories(args: TemplateArgs) = listOf(TemplateRepository("JitPack", JITPACK))
 
@@ -572,8 +572,8 @@ private fun PanelPreview() {
     companion object {
         /** The generated module's name; the SPI dependencies are declared against it. */
         private const val MODULE = "plugin"
-        private const val SPI_GROUP = "com.github.tyron12233.CodeAssist"
-        private const val JITPACK = "https://jitpack.io"
+        private const val SPI_GROUP = "io.github.asalngieun"
+        private const val JITPACK = "https://raw.githubusercontent.com/asalngieun/FvckCodroid/maven"
 
         /**
          * The IDE's own `minSdk`. A plugin's code is loaded into the IDE's process, so a lower floor would only

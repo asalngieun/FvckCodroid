@@ -55,7 +55,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: codeassist-debug-apk
+          name: fvckcodroid-debug-apk
           path: app/ide-android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -69,22 +69,23 @@ jobs:
           version=$(grep -m1 'versionName = ' app/ide-android/build.gradle.kts | sed -E 's/.*versionName = "([^"]+)".*/\1/')
           echo "name=${version}" >> "$GITHUB_OUTPUT"
 
-      - name: Rename APK for release
+      - name: Rename and zip APK for release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
-          cp app/ide-android/build/outputs/apk/debug/ide-android-debug.apk \
-             "app/ide-android/build/outputs/apk/debug/codeassist-${{ steps.version.outputs.name }}-debug.apk"
+          cd app/ide-android/build/outputs/apk/debug
+          cp ide-android-debug.apk "fvckcodroid-${{ steps.version.outputs.name }}-debug.apk"
+          zip -q "fvckcodroid-${{ steps.version.outputs.name }}-debug.apk.zip" "fvckcodroid-${{ steps.version.outputs.name }}-debug.apk"
 
       - name: Publish GitHub Release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.name }}
-          name: CodeAssist ${{ steps.version.outputs.name }} (debug)
+          name: FvckCodroid ${{ steps.version.outputs.name }} (debug)
           body: |
             Debug APK built from commit ${{ github.sha }} by GitHub Actions.
 
-            `codeassist-${{ steps.version.outputs.name }}-debug.apk` is signed with the debug key and installs directly on a device.
-          files: app/ide-android/build/outputs/apk/debug/codeassist-*-debug.apk
+            Download `fvckcodroid-${{ steps.version.outputs.name }}-debug.apk.zip`, unzip it and install `fvckcodroid-${{ steps.version.outputs.name }}-debug.apk` (signed with the debug key, installs directly on a device).
+          files: app/ide-android/build/outputs/apk/debug/fvckcodroid-*-debug.apk.zip
           overwrite_files: true
           fail_on_unmatched_files: true

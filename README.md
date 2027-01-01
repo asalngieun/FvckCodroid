@@ -1,18 +1,18 @@
-# CodeAssist for Android (source)
+# FvckCodroid (source)
 
-This repository is the **Android-only** source tree of [CodeAssist](https://github.com/tyron12233/CodeAssist),
-an IDE for Android that runs on Android. It is a trimmed copy of the upstream project that keeps only the
-modules the Android app (`:ide-android`) needs. The desktop, iOS, embedded, command-line and browser
-Playground shells are not included.
+FvckCodroid is a modified fork of [CodeAssist](https://github.com/tyron12233/CodeAssist), the Android-only
+IDE that runs on Android. It keeps every feature of the upstream Android tree and adds its own branding,
+theme, welcome flow and device/agent features. This tree carries the modules the Android app (`:ide-android`)
+needs; the desktop, iOS, embedded, command-line and browser Playground shells are not included.
 
-CodeAssist lets you write Kotlin and Java, preview Compose and XML layouts, and build, sign and install
+FvckCodroid lets you write Kotlin and Java, preview Compose and XML layouts, and build, sign and install
 APKs on the phone itself, without a computer or a remote build server.
 
 > **License / attribution.** CodeAssist is free software under the GNU General Public License v3.0 or
 > later (see [LICENSE](LICENSE)). This tree is a modified copy: the license and copyright notices are kept,
 > and the source is offered here under the same terms. The **name "CodeAssist", its logo and app icon, and
 > the application id `com.tyron.code`** are not part of that license — see [TRADEMARKS.md](TRADEMARKS.md).
-> A modified build must use its own name, icon and application id.
+> FvckCodroid uses its own name, icon and application id (`com.asalngieun.fvckcodroid`).
 
 ## Features
 

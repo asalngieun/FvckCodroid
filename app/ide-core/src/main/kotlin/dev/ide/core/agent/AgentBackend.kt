@@ -507,8 +507,11 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
 
     private fun relayHome(): String? = pref(RELAY_HOME_PREF)?.takeIf { it.startsWith("https://") }
 
-    private fun builtInRelayBaseUrl(): String? =
-        freeAiCredits.proxyBaseUrl()?.takeIf { AI_PROXY_HOST in it }?.replace(AI_PROXY_HOST, MCP_RELAY_HOST)
+    private fun builtInRelayBaseUrl(): String =
+        freeAiCredits.proxyBaseUrl()?.takeIf { AI_PROXY_HOST in it }
+            ?.replace(AI_PROXY_HOST, MCP_RELAY_HOST)
+            ?.let { if (it.endsWith("/v2") || it.substringAfter("://").contains('/')) it else "$it/v2" }
+            ?: BUILT_IN_RELAY_BASE
 
     /**
      * The relay's root for a connection attempt, on the relay's own thread: the link's own relay, the one in the
@@ -2081,6 +2084,8 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         private const val RELAY_MOVE_INTERVAL_MS = 30 * 60_000L
         private const val AI_PROXY_HOST = "codeassist-ai-proxy"
         private const val MCP_RELAY_HOST = "codeassist-mcp-relay"
+        /** The relay the fork uses when no endpoint has been published (the address Claude connects to, minus the link). */
+        private const val BUILT_IN_RELAY_BASE = "https://codeassist-mcp-relay.lucena-tyronscott.workers.dev/v2"
 
         /** The most steps a helper takes, whatever the chat's own limit is. */
         private const val HELPER_MAX_ITERATIONS = 40

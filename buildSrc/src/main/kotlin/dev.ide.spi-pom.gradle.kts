@@ -11,7 +11,7 @@ plugins {
     signing
 }
 
-val projectUrl = "https://github.com/tyron12233/CodeAssist"
+val projectUrl = "https://github.com/asalngieun/FvckCodroid"
 
 /** The published SPI version, taken from the constant the Create-Project template also emits. */
 val spiVersion: String = run {
@@ -37,7 +37,7 @@ if (jitpack && jitpackGroup != null && jitpackRepo != null && jitpackVersion != 
     group = "$jitpackGroup.$jitpackRepo"
     version = jitpackVersion
 } else {
-    group = "io.github.tyron12233"
+    group = "io.github.asalngieun"
     version = spiVersion
 }
 
@@ -109,15 +109,15 @@ publishing {
             }
             developers {
                 developer {
-                    id.set("tyron12233")
-                    name.set("tyron12233")
-                    url.set("https://github.com/tyron12233")
+                    id.set("asalngieun")
+                    name.set("asalngieun")
+                    url.set("https://github.com/asalngieun")
                 }
             }
             scm {
                 url.set(projectUrl)
                 connection.set("scm:git:$projectUrl.git")
-                developerConnection.set("scm:git:ssh://git@github.com/tyron12233/CodeAssist.git")
+                developerConnection.set("scm:git:ssh://git@github.com/asalngieun/FvckCodroid.git")
             }
             issueManagement {
                 system.set("GitHub Issues")
@@ -134,6 +134,13 @@ publishing {
         maven {
             name = "centralBundle"
             url = uri(rootProject.layout.buildDirectory.dir("central-bundle"))
+        }
+        // The fork's own public Maven repository: a directory the publish-spi workflow pushes to the
+        // `maven` branch, served read-only from raw.githubusercontent.com. No credentials are needed to
+        // resolve it, which is what lets CodeAssist's dependency resolver consume it on-device.
+        maven {
+            name = "github"
+            url = uri(rootProject.layout.buildDirectory.dir("spi-repo"))
         }
     }
 }

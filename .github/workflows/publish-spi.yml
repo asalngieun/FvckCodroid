@@ -1,0 +1,62 @@
+name: SPI
+
+# Publish the plugin SPI modules to this repository's own Maven repository (the `maven` branch, served
+# read-only from raw.githubusercontent.com). The Create-Project template in the app points at that URL, so
+# plugins built inside CodeAssist/FvckCodroid resolve their compileOnly dependencies from this fork.
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: publish SPI
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 platforms;android-36.1 build-tools;36.0.0"
+
+      - name: Publish SPI modules
+        run: |
+          ./gradlew \
+            :plugin-api:publish \
+            :plugin-ui-api:publish \
+            :plugin-bom:publish \
+            :model-api:publish \
+            :platform-core:publish \
+            :vfs-api:publish \
+            :project-model-api:publish \
+            :language-api:publish \
+            :analysis-api:publish \
+            :index-api:publish \
+            :build-api:publish \
+            :interp-api:publish \
+            :vcs-api:publish \
+            :agent-api:publish \
+            :block-api:publish \
+            :lsp-api:publish \
+            --console=plain --stacktrace
+
+      - name: Push Maven repository to the maven branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: build/spi-repo
+          publish_branch: maven
+          force_orphan: false

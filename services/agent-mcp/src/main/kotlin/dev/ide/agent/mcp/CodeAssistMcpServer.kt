@@ -78,7 +78,7 @@ object CodeAssistMcpServer {
     }
 
     private val INSTRUCTIONS = """
-        These tools act on the project open in CodeAssist, an IDE for Android, Java and Kotlin that runs on the
+        These tools act on the project open in FvckCodroid, an IDE for Android, Java and Kotlin that runs on the
         user's phone (and on desktop). The user sees every change in their editor as you make it.
 
         - Start with project_overview: it lists the modules, their types, source roots and dependencies.
