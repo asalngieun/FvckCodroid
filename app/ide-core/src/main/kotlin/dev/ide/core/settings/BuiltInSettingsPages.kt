@@ -66,6 +66,10 @@ object BuiltInSettingsPages {
     const val INSTALL_WITH = "installWith"
     const val INSTALL_WITH_SYSTEM = "system"
 
+    /** Toggle key on the [BUILD_RUNTIME] page: install a Run's APK silently through Shizuku (`pm install`)
+     *  when Shizuku is running and its permission is granted, instead of the system confirmation dialog. */
+    const val SHIZUKU_INSTALL = "shizukuInstall"
+
     /** Toggle key on the [BUILD_RUNTIME] page: weave the IDE log bridge into DEBUG builds so a running app
      *  forwards its logs to the Logcat tab. Read per build (device only); default on. */
     const val INJECT_APP_LOG = "injectAppLog"
@@ -430,6 +434,11 @@ object BuiltInSettingsPages {
             SettingControl.Toggle(
                 INJECT_APP_LOG, "Forward app logs",
                 "On a debug build, inject a small log bridge into your app so its logs (logcat, println, crashes) stream to the Logcat tab. Debug builds only — release builds are never modified. Applies on the next build.",
+                default = true,
+            ),
+            SettingControl.Toggle(
+                SHIZUKU_INSTALL, "Install silently through Shizuku",
+                "Install a Run's APK without the system confirmation dialog, using Shizuku's shell access. Used only while Shizuku is running and CodeAssist has its permission; otherwise the normal installer runs. See the Device screen for the rest of the Shizuku tools.",
                 default = true,
             ),
             // The Build Runtime page's R8 controls are rendered dynamically by SettingsBackend (the slider's

@@ -41,8 +41,7 @@ import dev.ide.ui.theme.Ca
 import org.jetbrains.compose.resources.stringResource
 
 /** Whether [provider] can answer a request as it is set up now. */
-internal fun providerReady(provider: UiAgentProvider, cfg: UiAgentConfig, freeSignedIn: Boolean): Boolean = when (provider.id) {
-    FREE_AI_PROVIDER -> freeSignedIn
+internal fun providerReady(provider: UiAgentProvider, cfg: UiAgentConfig): Boolean = when (provider.id) {
     "gateway" -> cfg.gatewayBaseUrl.isNotBlank()
     else -> provider.apiKey.isNotBlank() || provider.backupKeys.any { it.isNotBlank() }
 }

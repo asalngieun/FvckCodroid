@@ -7,6 +7,8 @@ import dev.ide.ui.generated.resources.Res
 import dev.ide.ui.generated.resources.settings_code_style
 import dev.ide.ui.generated.resources.settings_code_style_subtitle
 import dev.ide.ui.generated.resources.settings_colors
+import dev.ide.ui.generated.resources.settings_device
+import dev.ide.ui.generated.resources.settings_device_subtitle
 import dev.ide.ui.generated.resources.settings_colors_subtitle
 import dev.ide.ui.generated.resources.settings_group_build
 import dev.ide.ui.generated.resources.settings_group_code
@@ -42,7 +44,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** A destination of the Settings hub that is its own screen rather than a page of generated controls. */
-enum class HubTool { Colors, CodeStyle, Symbols, LanguageServers, SdkManager, Keystore, Plugins, UseWithClaude, Storage }
+enum class HubTool { Colors, CodeStyle, Symbols, LanguageServers, SdkManager, Keystore, Plugins, UseWithClaude, Storage, Device }
 
 /** What one hub entry opens: a settings page (built-in or plugin-contributed) by id, or a [HubTool]. */
 sealed interface HubTarget {
@@ -92,6 +94,7 @@ private val HubSlots: List<Pair<HubGroup, List<HubTarget>>> = listOf(
     ),
     HubGroup.System to listOf(
         HubTarget.Tool(HubTool.Storage),
+        HubTarget.Tool(HubTool.Device),
         HubTarget.Page("privacy"),
     ),
 )
@@ -204,6 +207,7 @@ private fun toolEntry(target: HubTarget.Tool, badge: Int): HubEntry {
         HubTool.Plugins -> Triple(CaIcons.box, Res.string.settings_plugins, Res.string.settings_plugins_subtitle)
         HubTool.LanguageServers -> Triple(CaIcons.code, Res.string.settings_language_servers, Res.string.settings_language_servers_subtitle)
         HubTool.Storage -> Triple(CaIcons.layers, Res.string.settings_storage, Res.string.settings_storage_subtitle)
+        HubTool.Device -> Triple(CaIcons.terminal, Res.string.settings_device, Res.string.settings_device_subtitle)
         HubTool.UseWithClaude -> Triple(CaIcons.share, Res.string.settings_use_with_claude, Res.string.settings_use_with_claude_subtitle)
     }
     return HubEntry(target, icon, stringResource(title), stringResource(subtitle), scopeLabel = null, keywords = emptyList(), badge = badge)

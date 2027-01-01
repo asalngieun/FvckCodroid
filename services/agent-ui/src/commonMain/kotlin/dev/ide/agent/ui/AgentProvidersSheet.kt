@@ -50,11 +50,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import dev.ide.agent.ui.generated.resources.free_ai_card_pitch
-import dev.ide.agent.ui.generated.resources.free_ai_card_title
 import dev.ide.agent.ui.generated.resources.free_ai_in_use
-import dev.ide.agent.ui.generated.resources.free_ai_section_byok
-import dev.ide.agent.ui.generated.resources.free_ai_use_this
 import dev.ide.ui.backend.IdeBackend
 import dev.ide.ui.backend.UiAgentFallback
 import dev.ide.ui.backend.UiAgentModel
@@ -121,11 +117,8 @@ internal fun AgentProvidersSheet(backend: IdeBackend, onClose: () -> Unit) {
 internal fun AgentProvidersPage(backend: IdeBackend, onClose: () -> Unit) {
     var cfg by remember { mutableStateOf(backend.agent.config()) }
     val signIn by backend.agent.openRouterSignIn.collectAsState()
-    val freeAi by backend.agent.freeAi.collectAsState()
     // The sign-in saved a key and switched provider/model behind this page's back; re-read it.
     LaunchedEffect(signIn) { if (signIn is UiOpenRouterSignIn.Connected) cfg = backend.agent.config() }
-    LaunchedEffect(freeAi.signedIn) { cfg = backend.agent.config() }
-    val free = cfg.providers.firstOrNull { it.id == FREE_AI_PROVIDER }
     val select = { id: String -> backend.agent.selectProvider(id); cfg = backend.agent.config() }
 
     // The provider whose details are open. One at a time, so the list stays a list however many providers there are.
@@ -149,16 +142,11 @@ internal fun AgentProvidersPage(backend: IdeBackend, onClose: () -> Unit) {
                         .widthIn(max = 640.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (free != null) {
-                        FreeAiCard(backend, selected = cfg.selectedProvider == FREE_AI_PROVIDER) { select(FREE_AI_PROVIDER) }
-                        Spacer(Modifier.height(8.dp))
-                    }
                     Text(
-                        stringResource(Res.string.free_ai_section_byok),
-                        color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        stringResource(Res.string.chat_providers_subtitle),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                     )
-                    Text(stringResource(Res.string.chat_providers_subtitle), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    cfg.providers.filter { it.id != FREE_AI_PROVIDER }.forEach { provider ->
+                    cfg.providers.forEach { provider ->
                         ProviderCard(
                             provider = provider,
                             selected = provider.id == cfg.selectedProvider,
@@ -182,7 +170,7 @@ internal fun AgentProvidersPage(backend: IdeBackend, onClose: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     FallbackModels(
                         cfg = cfg,
-                        ready = cfg.providers.filter { providerReady(it, cfg, freeAi.signedIn) },
+                        ready = cfg.providers.filter { providerReady(it, cfg) },
                         loading = addingFrom != null && addable == null,
                         onAdd = { provider ->
                             addingFrom = provider
@@ -211,42 +199,6 @@ internal fun AgentProvidersPage(backend: IdeBackend, onClose: () -> Unit) {
     }
 }
 
-/**
- * CodeAssist Free AI's card: what it is, then the sign-in (signed out) or the wallet and the rewarded-ad button
- * (signed in), and a button to switch to it while another provider is in use.
- */
-@Composable
-private fun FreeAiCard(backend: IdeBackend, selected: Boolean, onSelect: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(Ca.radius.xl)
-    val container = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh
-    val onContainer = if (selected) scheme.onSecondaryContainer else scheme.onSurface
-    Column(
-        Modifier.fillMaxWidth()
-            .clip(shape)
-            .background(container, shape)
-            .border(1.dp, if (selected) scheme.primary else scheme.outlineVariant, shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SparkleBadge(size = 36, animated = false)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    stringResource(Res.string.free_ai_card_title),
-                    color = onContainer, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
-                )
-                Text(stringResource(Res.string.free_ai_card_pitch), color = onContainer.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
-            }
-            if (selected) Chip(stringResource(Res.string.free_ai_in_use), fill = scheme.primary, textColor = scheme.onPrimary)
-        }
-        FreeAiBlock(backend)
-        if (!selected) {
-            PrimaryButton(stringResource(Res.string.free_ai_use_this), onSelect, Modifier.fillMaxWidth(), icon = CaIcons.sparkle)
-        }
-    }
-}
-
 @Composable
 private fun ProviderCard(
     provider: UiAgentProvider,
@@ -267,8 +219,6 @@ private fun ProviderCard(
     signIn: (@Composable () -> Unit)? = null,
 ) {
     val isGateway = provider.id == "gateway"
-    // CodeAssist Free AI runs on the store sign-in, not a key: its card shows the wallet instead of key fields.
-    val keyless = provider.id == FREE_AI_PROVIDER
     // Keyed on the stored key too: a browser sign-in replaces it while the sheet is open.
     var key by remember(provider.id, provider.apiKey) { mutableStateOf(provider.apiKey) }
     var backups by remember(provider.id) { mutableStateOf(provider.backupKeys) }
@@ -317,7 +267,7 @@ private fun ProviderCard(
         }
         if (expanded) {
             signIn?.invoke()
-            if (!keyless) {
+            run {
                 SecretField(key, stringResource(if (isGateway) Res.string.chat_api_key_optional else Res.string.chat_api_key), provider.keyPlaceholder) { key = it; onSetKey(it) }
                 provider.keyUrl?.let { url ->
                     val uriHandler = LocalUriHandler.current

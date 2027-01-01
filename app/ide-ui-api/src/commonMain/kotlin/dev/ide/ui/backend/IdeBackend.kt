@@ -94,6 +94,10 @@ interface IdeBackend {
     /** Icon browsing, import, and the app-icon studio. */
     val icons: IconService get() = IconService.Unsupported
 
+    /** Device tools that need elevated privileges (Shizuku: silent install, app logcat, dumpsys, appops).
+     *  Optional — a host without Shizuku inherits [DeviceService.Unsupported]. */
+    val device: DeviceService get() = DeviceService.Unsupported
+
     /**
      * The Compose UI facets (tool windows, actions, screens) contributed by the currently-ENABLED plugins. The
      * shell registers these into `UiPluginHost` at startup — a plugin's UI is thus governed by the same

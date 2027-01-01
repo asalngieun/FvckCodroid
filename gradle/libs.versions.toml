@@ -7,6 +7,9 @@ kotlin = "2.4.20"
 kotlinForIde = "2.4.20-dev-6138"
 intellijPlatform = "251.27812.49"
 coroutines = "1.11.0"
+# Shizuku: the adb-shell privilege bridge (uid 2000) the Device screen uses for silent install, app logcat,
+# dumpsys memory/thermal, appops and shell commands. Only :ide-android depends on it.
+shizuku = "13.1.5"
 junit = "5.11.4"
 jdt = "3.40.0"
 compose = "1.11.1"
@@ -90,6 +93,9 @@ kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-
 # Resolves to a no-op on any other JDK, so the launcher still runs there with an ordinary title bar.
 jbr-api = { module = "org.jetbrains.runtime:jbr-api", version = "1.9.0" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+# Shizuku API (compile) + its ContentProvider (runtime; declares the permission + binder bridge).
+shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
+shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 jdt-core = { module = "org.eclipse.jdt:org.eclipse.jdt.core", version.ref = "jdt" }
 # ecj (the standalone Eclipse compiler) arrives transitively via jdt.core; named here so :ide-android
 # can resolve it on its own and feed it to the ART bytecode-relocation task (see RelocateTypesInJar).

@@ -273,6 +273,11 @@ object AndroidIde {
             val installers = ExternalApkInstaller(context)
             dev.ide.core.ExternalInstallers { installers.available() }
         }
+        // Device tools through Shizuku (adb shell): silent install, app logcat, dumpsys memory/thermal,
+        // appops and a shell console. Registered always — without the Shizuku app every call reports why
+        // it cannot run, and the Device screen explains how to set Shizuku up.
+        val deviceService = dev.ide.android.device.ShizukuDevice(appContext)
+        manager.applicationContainer.registerServiceIfAbsent(dev.ide.core.DEVICE_SERVICE) { deviceService }
         manager.applicationContainer.registerServiceIfAbsent(dev.ide.core.PLUGIN_PACKAGES) {
             dev.ide.android.plugins.AndroidPluginPackages(appContext)
         }
@@ -551,7 +556,15 @@ object AndroidIde {
         // Installs + launches a built APK (the android Run): the system package installer, or the app the user
         // picked under "Install with" (see ExternalApkInstaller).
         val installWithKey = settingsPrefix + BuiltInSettingsPages.INSTALL_WITH
-        val apkInstaller = ApkInstallerImpl(context, installWith = { managerRef.get()?.preference(installWithKey) })
+        val silentInstallKey = settingsPrefix + BuiltInSettingsPages.SHIZUKU_INSTALL
+        val apkInstaller = ApkInstallerImpl(
+            context,
+            installWith = { managerRef.get()?.preference(installWithKey) },
+            // "Install silently through Shizuku" (Build Runtime page), default on: used only while Shizuku is
+            // running and the permission is granted, otherwise the normal system installer runs.
+            silentInstall = { managerRef.get()?.preference(silentInstallKey)?.trim() != "false" },
+            device = dev.ide.android.device.ShizukuDevice(context.applicationContext),
+        )
         // The user's heap setting, else the measured device ceiling (so the default matches the slider), else
         // null → the built-in default. Shared by the forked R8 shrinker and the forked D8 merge dexer.
         val r8HeapProvider = {

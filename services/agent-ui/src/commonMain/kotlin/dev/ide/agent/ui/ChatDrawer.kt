@@ -143,8 +143,6 @@ import dev.ide.ui.backend.UiAgentSegment
 import dev.ide.ui.backend.UiAgentToolCall
 import dev.ide.ui.backend.UiAgentToolStatus
 import dev.ide.ui.backend.UiAgentUsage
-import dev.ide.ui.backend.UiMcpActivity
-import dev.ide.ui.backend.UiMcpRelay
 import dev.ide.agent.ui.generated.resources.Res
 import dev.ide.agent.ui.generated.resources.chat_effort
 import dev.ide.agent.ui.generated.resources.chat_effort_default
@@ -162,10 +160,6 @@ import dev.ide.agent.ui.generated.resources.chat_switch_failed
 import dev.ide.agent.ui.generated.resources.conn_menu
 import dev.ide.agent.ui.generated.resources.claude_screen_title
 import dev.ide.agent.ui.generated.resources.chat_empty_claude
-import dev.ide.agent.ui.generated.resources.chat_link_activity_title
-import dev.ide.agent.ui.generated.resources.chat_link_working
-import dev.ide.agent.ui.generated.resources.chat_link_connected
-import dev.ide.agent.ui.generated.resources.chat_link_no_activity
 import dev.ide.ui.LocalPluginNavigator
 import dev.ide.agent.ui.generated.resources.chat_close
 import dev.ide.agent.ui.generated.resources.chat_status_answer
@@ -176,8 +170,6 @@ import dev.ide.agent.ui.generated.resources.chat_status_running
 import dev.ide.agent.ui.generated.resources.chat_status_writing
 import dev.ide.agent.ui.generated.resources.chat_status_thinking
 import dev.ide.agent.ui.generated.resources.chat_add_key
-import dev.ide.agent.ui.generated.resources.free_ai_model_points
-import dev.ide.agent.ui.generated.resources.free_ai_model_points_note
 import dev.ide.agent.ui.generated.resources.chat_attach
 import dev.ide.agent.ui.generated.resources.chat_attach_file
 import dev.ide.agent.ui.generated.resources.chat_attach_image
@@ -264,13 +256,6 @@ fun ChatDrawer(
     val usageLimits by backend.agent.usageLimits.collectAsState()
     // The agent's ask_user questions, answered in a card over the composer while the turn waits.
     val question by backend.agent.questionRequest.collectAsState()
-    // CodeAssist Free AI selected with nobody signed in: the chat prompts for a sign-in instead of a key. For the
-    // free tier "configured" IS "signed in", so this reads the same snapshot as the rest of the drawer.
-    val freeAi by backend.agent.freeAi.collectAsState()
-    val needsFreeSignIn = cfg.selectedProvider == FREE_AI_PROVIDER && !cfg.configured
-    var showFreeSignIn by remember { mutableStateOf(false) }
-    // The sign-in happens in the browser and lands through the store's deep link; re-read the config when it does.
-    LaunchedEffect(freeAi.signedIn) { cfg = backend.agent.config() }
     var modelMenuOpen by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -278,7 +263,6 @@ fun ChatDrawer(
     // "Use with Claude" is a screen of the app's, reached through the shell's navigator from wherever the chat is.
     val navigate = LocalPluginNavigator.current
     val claudeLink = rememberClaudeLinkState(backend)
-    val relay by backend.agent.mcpRelay.collectAsState()
     val openClaude: (() -> Unit)? = if (claudeLink.available) {
         { navigate(AgentService.SCREEN_USE_WITH_CLAUDE) }
     } else null
@@ -293,11 +277,6 @@ fun ChatDrawer(
     fun submit() {
         val text = input.text.trim()
         if (text.isEmpty()) return
-        if (needsFreeSignIn) {
-            // Keep what they typed; it goes out once they are signed in.
-            showFreeSignIn = true
-            return
-        }
         input = TextFieldValue("")
         if (text.startsWith("/")) {
             val name = text.removePrefix("/").substringBefore(' ').lowercase()
@@ -393,18 +372,12 @@ fun ChatDrawer(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (chat.messages.isEmpty()) {
-                    if (needsFreeSignIn) {
-                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                            FreeAiSignInPrompt(backend, onUseOwnKey = { showProviders = true })
-                        }
-                    } else {
-                        EmptyState(
-                            configured = cfg.configured,
-                            onManage = { showProviders = true },
-                            // Once either link is on, the user has found it.
-                            onUseWithClaude = openClaude.takeIf { !claudeLink.enabled },
-                        )
-                    }
+                    EmptyState(
+                        configured = cfg.configured,
+                        onManage = { showProviders = true },
+                        // Once either link is on, the user has found it.
+                        onUseWithClaude = openClaude.takeIf { !claudeLink.enabled },
+                    )
                 } else {
                     Transcript(
                         chat.messages,
@@ -418,7 +391,6 @@ fun ChatDrawer(
             if (chat.todos.isNotEmpty() && (chat.busy || chat.todos.any { it.status != UiAgentTodoStatus.DONE })) {
                 TodoCard(chat.todos)
             }
-            RelayActivityPanel(relay)
             ChatChrome {
                 Column {
                     notice?.let { message ->
@@ -432,9 +404,6 @@ fun ChatDrawer(
                     }
                     if (chat.busy) AgentBusyLine(chat.messages, awaitingAnswer = question != null)
                     question?.let { q -> QuestionCard(q) { answers -> backend.agent.answerQuestion(q.id, answers) } }
-                    if (cfg.selectedProvider == FREE_AI_PROVIDER) {
-                        FreeAiStrip(backend, onManage = { showProviders = true })
-                    }
                     UsageWarningStrip(usageLimits, onOpen = { showUsage = true })
                     Suggestions(
                         backend = backend,
@@ -448,9 +417,7 @@ fun ChatDrawer(
                     )
                     Composer(
                     value = input,
-                    // Signed out on the free tier the composer stays usable: typing and pressing send is what
-                    // brings up the sign-in.
-                    configured = cfg.configured || needsFreeSignIn,
+                    configured = cfg.configured,
                     busy = chat.busy,
                     images = imageSources,
                     activeFilePath = activeFilePath,
@@ -484,13 +451,6 @@ fun ChatDrawer(
             ) {
                 showConnections = false
             }
-        }
-        if (showFreeSignIn) {
-            FreeAiSignInDialog(
-                backend,
-                onUseOwnKey = { showProviders = true },
-                onDismiss = { showFreeSignIn = false; cfg = backend.agent.config() },
-            )
         }
         if (showHistory) {
             AgentHistorySheet(backend) {
@@ -875,16 +835,7 @@ private fun ModelPickerOverlay(
     // Read once per opening: a pick or a star made inside it changes both.
     var favorites by remember { mutableStateOf(agent.favoriteModels()) }
     val recents = remember { agent.recentModels() }
-    // On CodeAssist Free AI each model is labelled with what a step costs in points.
-    val freeAi by agent.freeAi.collectAsState()
-    val onFreeAi = cfg.selectedProvider == FREE_AI_PROVIDER
-    val pointsLabel = stringResource(Res.string.free_ai_model_points)
-    val prices = if (!onFreeAi) emptyMap() else freeAi.models.filter { it.pointsPerStep > 0 }.associate { m ->
-        m.id to pointsLabel.replace("%1\$s", formatPoints(m.pointsPerStep))
-    }
     ModelPickerDialog(
-        prices = prices,
-        priceNote = if (onFreeAi) stringResource(Res.string.free_ai_model_points_note) else null,
         models = models,
         current = currentModel(cfg),
         favorites = favorites,
@@ -1609,106 +1560,6 @@ private fun AssistantMarkdown(text: String) {
         spacing = 8.dp,
         codeBlock = { code, lang -> CodeSample(code, lang) },
     )
-}
-
-/**
- * What an outside client is doing to the open project through the relay, as it happens: one row per tool call,
- * with a spinner while it runs and its outcome once it answers. Shown only while the link is on, above the
- * composer so it sits with the chat even before a key is configured.
- */
-@Composable
-private fun RelayActivityPanel(relay: UiMcpRelay) {
-    if (!relay.enabled) return
-    val scheme = MaterialTheme.colorScheme
-    val working = relay.inFlight > 0
-    var expanded by rememberSaveable { mutableStateOf(true) }
-    val scroll = rememberScrollState()
-    val activity = relay.activity
-    LaunchedEffect(activity.size) {
-        if (expanded && activity.isNotEmpty()) scroll.animateScrollTo(scroll.maxValue)
-    }
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(10.dp))
-                .clickable { expanded = !expanded }.padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (working) {
-                CircularProgressIndicator(Modifier.size(14.dp), color = scheme.primary, strokeWidth = 1.5.dp)
-            } else {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(Ide.colors.success))
-            }
-            Text(
-                stringResource(Res.string.chat_link_activity_title),
-                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = scheme.onSurface,
-            )
-            Text(
-                stringResource(if (working) Res.string.chat_link_working else Res.string.chat_link_connected),
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            val rotation by animateFloatAsState(if (expanded) 0f else -90f, label = "relayChevron")
-            Icon(CaIcons.chevronDown, null, Modifier.size(14.dp).rotate(rotation), tint = scheme.onSurfaceVariant)
-        }
-        if (expanded) {
-            if (activity.isEmpty()) {
-                Text(
-                    stringResource(Res.string.chat_link_no_activity),
-                    Modifier.padding(start = 22.dp, end = 12.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-                )
-            } else {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 168.dp).verticalScroll(scroll)
-                        .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-                ) {
-                    activity.forEach { item -> RelayActivityRow(item) }
-                }
-            }
-        }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(scheme.outlineVariant))
-    }
-}
-
-@Composable
-private fun RelayActivityRow(item: UiMcpActivity) {
-    val scheme = MaterialTheme.colorScheme
-    val status = when {
-        item.ok == null -> UiAgentToolStatus.RUNNING
-        item.ok == true -> UiAgentToolStatus.OK
-        else -> UiAgentToolStatus.ERROR
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ToolStatusIcon(status)
-        Text(
-            item.tool,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = scheme.onSurface, fontWeight = FontWeight.Medium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            item.error ?: item.summary,
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (status == UiAgentToolStatus.ERROR) scheme.error else scheme.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        item.durationMs?.let { ms ->
-            Text(formatRelayDuration(ms), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-        }
-    }
-}
-
-private fun formatRelayDuration(ms: Long): String = when {
-    ms < 1000 -> "${ms}ms"
-    ms < 60_000 -> "${(ms / 100) / 10.0}s"
-    else -> "${ms / 60_000}m ${(ms % 60_000) / 1000}s"
 }
 
 @Composable

@@ -52,7 +52,6 @@ import dev.ide.agent.ui.generated.resources.chat_usage_spent
 import dev.ide.agent.ui.generated.resources.chat_usage_steps_note
 import dev.ide.agent.ui.generated.resources.chat_usage_subtitle
 import dev.ide.agent.ui.generated.resources.chat_usage_title
-import dev.ide.agent.ui.generated.resources.free_ai_usage_title
 import dev.ide.agent.ui.generated.resources.chat_usage_unreported
 import dev.ide.agent.ui.generated.resources.chat_usage_used_of
 import dev.ide.ui.backend.IdeBackend
@@ -79,16 +78,7 @@ private const val WARN_FRACTION = 0.8f
 @Composable
 internal fun AgentUsageSheet(backend: IdeBackend, onClose: () -> Unit) {
     val limits by backend.agent.usageLimits.collectAsState()
-    // CodeAssist Free AI has no provider-reported limits: its numbers come from our own server.
-    val onFreeAi = remember { backend.agent.config().selectedProvider == FREE_AI_PROVIDER }
-    val refresh = {
-        if (onFreeAi) {
-            backend.agent.refreshFreeAi()
-            backend.agent.refreshFreeAiUsage()
-        } else {
-            backend.agent.refreshUsageLimits()
-        }
-    }
+    val refresh = { backend.agent.refreshUsageLimits() }
     LaunchedEffect(Unit) { refresh() }
     val now = rememberMinuteClock()
     val scheme = MaterialTheme.colorScheme
@@ -105,14 +95,14 @@ internal fun AgentUsageSheet(backend: IdeBackend, onClose: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(if (onFreeAi) Res.string.free_ai_usage_title else Res.string.chat_usage_title),
+                    stringResource(Res.string.chat_usage_title),
                     color = scheme.onSurface, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
                 IconButtonCa(CaIcons.refresh, stringResource(Res.string.chat_usage_refresh), { refresh() }, iconSize = 16, boxSize = 30)
                 IconButtonCa(CaIcons.close, stringResource(Res.string.chat_close), onClose, iconSize = 16, boxSize = 30)
             }
-            if (onFreeAi) FreeAiUsageBody(backend, now) else UsageBody(limits, now)
+            UsageBody(limits, now)
             PrimaryButton(stringResource(Res.string.chat_done), onClose, Modifier.fillMaxWidth())
         }
     }

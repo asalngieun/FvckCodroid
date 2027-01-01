@@ -3519,4 +3519,6 @@ We never collect your code, file or project names, what you type, or anything th
     <string name="band_ai_link_unavailable">AI link · relay unavailable</string>
     <string name="band_ai_link_connecting">AI link · connecting</string>
     <string name="band_mcp_server_on">MCP server on</string>
+    <string name="settings_device">Device tools</string>
+    <string name="settings_device_subtitle">Shizuku: silent install, app logcat, shell, memory</string>
 </resources>

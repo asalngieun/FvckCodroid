@@ -136,12 +136,8 @@ class McpRelayClient(
 
     private fun connect() {
         if (closed) return
-        val session = token()
-        if (session.isNullOrBlank()) {
-            publish(State.SIGNED_OUT)
-            scheduleRetry(SLOW_RETRY_MS)
-            return
-        }
+        // The link secret is the whole authorization; a session token is optional and sent only when one exists.
+        val session = token()?.takeIf { it.isNotBlank() }
         if (state != State.SIGNED_OUT && state != State.UNAVAILABLE) publish(State.CONNECTING)
         val moved = resolveBaseUrl?.let { runCatching(it).getOrNull() }?.trimEnd('/')?.takeIf { it.isNotBlank() && it != base }
         if (moved != null) {
@@ -150,7 +146,7 @@ class McpRelayClient(
         }
         val request = Request.Builder()
             .url(base.replaceFirst("http", "ws") + "/device?link=" + secret)
-            .header("Authorization", "Bearer $session")
+            .apply { if (session != null) header("Authorization", "Bearer $session") }
             .build()
         socket = http.newWebSocket(request, Listener(session))
     }
@@ -162,7 +158,7 @@ class McpRelayClient(
         retry = runCatching { scheduler.schedule(::connect, wait, TimeUnit.MILLISECONDS) }.getOrNull()
     }
 
-    private inner class Listener(private val session: String) : WebSocketListener() {
+    private inner class Listener(private val session: String?) : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             // The reconnect delay is not reset here: only a connection that lasts resets it (see [dropped]).
             refusedDelayMs = FIRST_REFUSED_RETRY_MS
@@ -218,14 +214,20 @@ class McpRelayClient(
                 429, in 500..599 -> refused(webSocket, retryAfterS)
                 401 -> {
                     // A session expires hourly; a stale one is the usual 401. Ask for a fresh one once, then say so.
-                    if (!refreshed && !closed) {
+                    if (session != null && !refreshed && !closed) {
                         refreshed = true
                         val fresh = runCatching { refreshToken(session) }.getOrNull()
                         if (!fresh.isNullOrBlank() && fresh != session) { scheduleRetry(0); return }
                     }
                     if (socket === webSocket) socket = null
-                    publish(State.SIGNED_OUT)
-                    scheduleRetry(SLOW_RETRY_MS)
+                    if (session == null) {
+                        // No account token was sent, so 401 is the relay refusing the link itself; retry slowly.
+                        publish(State.OFFLINE)
+                        scheduleRetry(SLOW_RETRY_MS)
+                    } else {
+                        publish(State.SIGNED_OUT)
+                        scheduleRetry(SLOW_RETRY_MS)
+                    }
                 }
                 else -> dropped(webSocket)
             }

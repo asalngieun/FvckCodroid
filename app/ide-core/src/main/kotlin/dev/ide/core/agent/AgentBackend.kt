@@ -21,7 +21,6 @@ import dev.ide.agent.impl.AgentLoop
 import dev.ide.agent.impl.AgentProviders
 import dev.ide.agent.impl.ApiKeyPool
 import dev.ide.agent.impl.CheckpointWorkspace
-import dev.ide.agent.impl.CodeAssistFreeProvider
 import dev.ide.agent.impl.LlmErrorKind
 import dev.ide.agent.impl.RequestPacer
 import dev.ide.agent.impl.HistoryCompactor
@@ -38,6 +37,7 @@ import dev.ide.agent.mcp.HttpMcpServer
 import dev.ide.agent.toolSchema
 import dev.ide.core.AI_CREDITS_SERVICE
 import dev.ide.core.BackendContext
+import dev.ide.core.DEVICE_SERVICE
 import dev.ide.core.IdeServices
 import dev.ide.platform.log.Log
 import dev.ide.ui.backend.AgentService
@@ -103,24 +103,18 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
 
     private val transport = OkHttpLlmTransport()
     /**
-     * CodeAssist Free AI, when the launcher wired it (a Supabase config and sign-in exist). Resolved like the store
-     * ports; absent on desktop builds without Supabase and in tests, where the provider list is BYO-key only.
+     * The CodeAssist account service. Its built-in AI provider (CodeAssist Free AI) was removed; only the relay
+     * address discovery and an optional session token for the hosted relay still come from here, and neither
+     * requires signing in.
      */
     private val freeAiCredits: dev.ide.store.AiCreditsService =
         ctx.manager?.applicationContainer?.getServiceOrNull(AI_CREDITS_SERVICE)
             ?.takeIf { it.available() && it.proxyBaseUrl() != null }
             ?: dev.ide.store.AiCreditsService.Unsupported
 
-    /**
-     * The built-in providers, with the free tier FIRST when this build has it: with no provider chosen yet the
-     * first entry is the default, so someone who has never pasted a key starts on the one option that needs none.
-     */
-    private val builtinProviders: dev.ide.agent.LlmProviderRegistry = run {
-        val free = freeAiCredits.proxyBaseUrl()?.let { base ->
-            CodeAssistFreeProvider(transport, listOfNotNull(base, freeAiCredits.proxyFallbackUrl())) { freeAiCredits.accessToken() }
-        }
-        dev.ide.agent.SimpleLlmProviderRegistry(listOfNotNull(free) + AgentProviders.defaults(transport))
-    }
+    /** The built-in providers: bring-your-own-key only (Anthropic, OpenAI, Gemini, OpenRouter). */
+    private val builtinProviders: dev.ide.agent.LlmProviderRegistry =
+        dev.ide.agent.SimpleLlmProviderRegistry(AgentProviders.defaults(transport))
 
     /** What plugins add to the agent: tools, prompt context and providers ([dev.ide.agent.AGENT_TOOL_EP] and kin). */
     private val pluginAgent = PluginAgentExtensions { ctx.manager?.env?.platform?.extensions }
@@ -140,30 +134,6 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     private fun keylessPluginProvider(id: String): Boolean =
         builtinProviders.provider(id) == null && registry.provider(id)?.let(pluginAgent::keyless) == true
 
-    init {
-        adoptFreeAiAsDefault()
-    }
-
-    /**
-     * Once per install, move a user whose selected provider cannot work (no key, or a gateway with no URL) onto
-     * CodeAssist Free AI. A user with a working key keeps their provider; a user who never picked one already
-     * lands on the free tier, because it is first in [registry]. Recorded as done whatever the outcome, so a later
-     * deliberate choice of a keyless provider (to paste a key into it) is never undone.
-     */
-    private fun adoptFreeAiAsDefault() {
-        if (registry.provider(FREE_AI) == null) return
-        val manager = ctx.manager ?: return
-        if (pref(FREE_AI_DEFAULT_ADOPTED) == "true") return
-        manager.setPreference("settings.$AI_PAGE.$FREE_AI_DEFAULT_ADOPTED", "true")
-        val selected = pref("provider") ?: return
-        if (selected == FREE_AI) return
-        val usable = if (selected == GATEWAY) {
-            !pref("gatewayBaseUrl").isNullOrBlank()
-        } else {
-            !pref(keyField(selected))?.let(::openSecret).isNullOrBlank() || backupKeys(selected).isNotEmpty()
-        }
-        if (!usable) manager.setPreference("settings.$AI_PAGE.provider", FREE_AI)
-    }
     private val workspace = IdeAgentWorkspace(ctx)
 
     /** The agent's own writes go through this, so each turn's changes can be shown as diffs and reverted. */
@@ -287,8 +257,15 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         onUsage = { used -> helperUsage.updateAndGet { it + used } },
     ).tools
 
+    /** Shizuku-backed device tools (shell, UI control). Empty on a host without a DeviceService (desktop). */
+    private val deviceTools: List<AgentTool> = ctx.manager?.applicationContainer
+        ?.getServiceOrNull(DEVICE_SERVICE)
+        ?.takeIf { it.supported }
+        ?.let { DeviceTools { it }.tools }
+        .orEmpty()
+
     // ask_user is the chat's alone: an MCP client has no card to answer it with.
-    private val builtinChatTools: List<AgentTool> = builtinTools(checkpoints) + ftpControlTool + moduleTools + androidTools + gitTools + nativeBuildTools + debugTools + helperTools + askUser
+    private val builtinChatTools: List<AgentTool> = builtinTools(checkpoints) + ftpControlTool + moduleTools + androidTools + gitTools + nativeBuildTools + debugTools + helperTools + askUser + deviceTools
 
     /**
      * The chat's tools: the built-ins, then whatever the connected MCP servers and installed skills add. Read on
@@ -365,8 +342,9 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     @Volatile private var relayClient: dev.ide.agent.mcp.McpRelayClient? = null
     @Volatile private var relayServer: HttpMcpServer? = null
     @Volatile private var relayInFlight = 0
-    /** Recent relayed tool calls, oldest first, for the AI tab's activity log (capped at [MAX_RELAY_ACTIVITY]). */
-    private val relayActivity = java.util.concurrent.CopyOnWriteArrayList<dev.ide.ui.backend.UiMcpActivity>()
+    /** Recent relayed tool calls, oldest first (capped at [MAX_RELAY_ACTIVITY]). The built-in AI tab no longer
+     *  shows them; the MCVlogger plugin reads this field reflectively for its standalone log screen. */
+    private val relayActivity = java.util.concurrent.CopyOnWriteArrayList<dev.ide.agent.mcp.ToolCallEvent>()
     /** When the link last moved to the relay its calls came through (see [acceptRelayVia]). */
     @Volatile private var relayMovedAtMs = 0L
     private val _mcpRelay = MutableStateFlow(dev.ide.ui.backend.UiMcpRelay())
@@ -595,27 +573,18 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         }
 
     /**
-     * Folds one relayed tool call into the activity log the AI tab shows: the start event adds a running row,
-     * the finish event of the same id fills in its duration and outcome.
+     * Folds one relayed tool call into the activity list: the start event adds a running row, the finish event of
+     * the same id replaces it with its duration and outcome. There is no built-in log UI any more; the MCVlogger
+     * plugin reads this list reflectively for its standalone log screen.
      */
     private fun recordRelayActivity(event: dev.ide.agent.mcp.ToolCallEvent) {
-        val item = dev.ide.ui.backend.UiMcpActivity(
-            id = event.id,
-            tool = event.tool,
-            summary = event.summary,
-            startedAtMs = event.startedAtMs,
-            durationMs = event.durationMs,
-            ok = event.ok,
-            error = event.error,
-        )
         val index = relayActivity.indexOfFirst { it.id == event.id }
         if (index >= 0) {
-            relayActivity[index] = item
+            relayActivity[index] = event
         } else {
-            relayActivity.add(item)
+            relayActivity.add(event)
             while (relayActivity.size > MAX_RELAY_ACTIVITY) runCatching { relayActivity.removeAt(0) }
         }
-        publishRelay()
     }
 
     /**
@@ -710,12 +679,12 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         }
         _mcpRelay.value = dev.ide.ui.backend.UiMcpRelay(
             supported = base != null,
-            signedIn = freeAiCredits.signedIn(),
+            // The link secret is the whole authorization; no CodeAssist account is needed to use the relay.
+            signedIn = true,
             enabled = client != null,
             status = status,
             url = if (client != null) client.publicUrl else "",
             inFlight = if (client != null) relayInFlight else 0,
-            activity = relayActivity.toList(),
         )
     }
 
@@ -778,10 +747,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         return ResolvedConfig(
             selectedId = selected,
             clientProviderId = selected,
-            // The free tier has no key: the provider fetches the session's token per request. A placeholder stands
-            // in for it while signed in, which is what makes the config "ready" and the key pool non-empty.
             apiKey = when {
-                selected == FREE_AI -> FREE_AI_SESSION_KEY.takeIf { freeAiCredits.signedIn() }
                 keylessPluginProvider(selected) ->
                     pref(keyField(selected))?.let(::openSecret)?.takeIf { it.isNotBlank() } ?: KEYLESS_PLUGIN_KEY
                 else -> pref(keyField(selected))?.let(::openSecret)
@@ -814,7 +780,6 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         "gemini" -> model.startsWith("gemini") || model.startsWith("gemma") || model.startsWith("models/")
         "openai" -> !model.startsWith("claude") && !model.startsWith("gemini") && '/' !in model
         "openrouter" -> '/' in model
-        FREE_AI -> model.startsWith("claude-")
         else -> true
     }
 
@@ -868,7 +833,6 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
                 IllegalStateException(
                     when (cfg.selectedId) {
                         GATEWAY -> "Add the gateway's base URL in the AI tab first."
-                        FREE_AI -> "Sign in to use CodeAssist Free AI, or add an API key in the AI tab."
                         else -> "Add an API key in the AI tab first."
                     },
                 ),
@@ -968,16 +932,10 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     /** The next model to try after [failed], or null when none is left; it does not sit [failed] out itself. */
     private fun nextRoute(failed: ModelRoute): ModelRoute? = fallback.firstReady(usableRoutes().filter { it != failed })
 
-    /**
-     * Whether [error] is one a different model gets past. The free tier's own refusals (out of points, signed out)
-     * arrive as a plain bad request, or with no kind at all, and are told apart by what the wallet says.
-     */
+    /** Whether [error] is one a different model gets past. */
     private fun fallsBack(error: AgentEvent.Error, route: ModelRoute): Boolean {
         val kind = error.kind?.let { k -> LlmErrorKind.entries.firstOrNull { it.name == k } }
-        if (ModelFallback.eligible(kind)) return true
-        if (route.providerId != FREE_AI) return false
-        if (!freeAiCredits.signedIn()) return true
-        return kind == LlmErrorKind.INVALID_REQUEST && FREE_AI_SPENT.containsMatchIn(error.message)
+        return ModelFallback.eligible(kind)
     }
 
     override fun setFallbacks(fallbacks: List<UiAgentFallback>) {
@@ -1008,9 +966,8 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
                 p.id, p.displayName,
                 p.models.map { UiAgentModel(it.id, it.displayName) },
                 p.defaultModel,
-                apiKey = if (p.id == FREE_AI) FREE_AI_SESSION_KEY.takeIf { freeAiCredits.signedIn() }.orEmpty()
-                else pref(keyField(p.id))?.let(::openSecret).orEmpty(),
-                backupKeys = if (p.id == FREE_AI) emptyList() else backupKeys(p.id),
+                apiKey = pref(keyField(p.id))?.let(::openSecret).orEmpty(),
+                backupKeys = backupKeys(p.id),
                 keyPlaceholder = p.credentials.keyPlaceholder,
                 keyUrl = p.credentials.keyUrl,
             )
@@ -1053,7 +1010,12 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         resetLoop()
     }
 
-    private fun selectedProviderId(): String = pref("provider") ?: registry.providers.firstOrNull()?.id ?: "anthropic"
+    private fun selectedProviderId(): String {
+        val chosen = pref("provider")
+        // A provider that no longer exists (the removed CodeAssist Free AI) falls back to the first built-in one.
+        if (chosen != null && (chosen == GATEWAY || registry.provider(chosen) != null)) return chosen
+        return registry.providers.firstOrNull()?.id ?: "anthropic"
+    }
 
     private fun prefList(key: String): List<String> =
         pref(key).orEmpty().split('\n').map { it.trim() }.filter { it.isNotEmpty() }
@@ -1121,77 +1083,6 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     override fun beginOpenRouterSignIn(): String? = openRouter.begin()
 
     override fun cancelOpenRouterSignIn() = openRouter.cancel()
-
-    // Signed-in is read from the stored session (no network), so the chat does not flash a sign-in prompt at a
-    // signed-in user before the first wallet read lands.
-    private val _freeAiState = MutableStateFlow(
-        UiFreeAiState(available = freeAiCredits.available(), signedIn = freeAiCredits.signedIn()),
-    )
-    override val freeAi: StateFlow<UiFreeAiState> get() = _freeAiState.asStateFlow()
-    private var freeAiJob: Job? = null
-
-    override fun refreshFreeAi() {
-        if (!freeAiCredits.available()) {
-            _freeAiState.value = UiFreeAiState(available = false)
-            return
-        }
-        if (!freeAiCredits.signedIn()) {
-            _freeAiState.value = UiFreeAiState(available = true, signedIn = false)
-            return
-        }
-        freeAiJob?.cancel()
-        _freeAiState.update { it.copy(available = true, signedIn = true, loading = it.userId == null) }
-        freeAiJob = scope.launch(Dispatchers.IO) {
-            val next = when (val r = freeAiCredits.wallet()) {
-                is dev.ide.store.StoreResult.Ok -> r.value.let { w ->
-                    UiFreeAiState(
-                        available = true, signedIn = true, userId = w.userId, enabled = w.enabled,
-                        points = w.points, freePoints = w.freePoints, earnedPoints = w.earnedPoints,
-                        dailyFreePoints = w.dailyFreePoints, adPoints = w.adPoints,
-                        adsLeftToday = w.adsLeftToday, adDailyCap = w.adDailyCap,
-                        models = w.models.map {
-                            dev.ide.ui.backend.UiFreeAiModel(it.id, it.pointsPerStep, it.minPoints, it.available)
-                        },
-                    )
-                }
-                is dev.ide.store.StoreResult.Failed ->
-                    if (r.status == 401) UiFreeAiState(available = true, signedIn = false)
-                    else _freeAiState.value.copy(loading = false, error = r.message)
-                is dev.ide.store.StoreResult.Unavailable -> _freeAiState.value.copy(loading = false, error = r.reason)
-            }
-            _freeAiState.value = if (next.signedIn) next.copy(usage = next.usage ?: _freeAiState.value.usage) else next
-            // Signing in or out changes whether the free tier is usable; the loop is rebuilt on the next send.
-            resetLoop()
-        }
-    }
-
-    private var freeAiUsageJob: Job? = null
-
-    override fun refreshFreeAiUsage() {
-        if (!freeAiCredits.available() || !freeAiCredits.signedIn()) return
-        freeAiUsageJob?.cancel()
-        freeAiUsageJob = scope.launch(Dispatchers.IO) {
-            when (val r = freeAiCredits.usage()) {
-                is dev.ide.store.StoreResult.Ok -> r.value.let { u ->
-                    val usage = dev.ide.ui.backend.UiFreeAiUsage(
-                        points = u.points, freePointsLeft = u.freePointsLeft, dailyFreePoints = u.dailyFreePoints,
-                        dailyCapPoints = u.dailyCapPoints, resetsAtMs = u.resetsAtMs, adPoints = u.adPoints,
-                        adsToday = u.adsToday, adDailyCap = u.adDailyCap, spentToday = u.spentToday,
-                        stepsToday = u.stepsToday, spentWeek = u.spentWeek, stepsWeek = u.stepsWeek,
-                        byModelWeek = u.byModelWeek.map { Triple(it.model, it.points, it.steps) },
-                        recent = u.recent.map {
-                            dev.ide.ui.backend.UiFreeAiStep(
-                                it.atMs, it.model, it.points, it.input, it.output, it.cacheRead, it.cacheWrite, it.webSearches,
-                            )
-                        },
-                    )
-                    _freeAiState.update { it.copy(usage = usage, error = null) }
-                }
-                is dev.ide.store.StoreResult.Failed -> _freeAiState.update { it.copy(error = r.message) }
-                is dev.ide.store.StoreResult.Unavailable -> _freeAiState.update { it.copy(error = r.reason) }
-            }
-        }
-    }
 
     private val _usageLimits = MutableStateFlow<UiAgentUsageLimits?>(null)
     override val usageLimits: StateFlow<UiAgentUsageLimits?> = _usageLimits.asStateFlow()
@@ -1351,7 +1242,6 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
             appendError(
                 when (cfg.selectedId) {
                     GATEWAY -> "Add the gateway's base URL to use the agent. Tap the key icon to manage providers."
-                    FREE_AI -> "Sign in to use CodeAssist Free AI. Tap the key icon, then sign in with GitHub or Google."
                     else -> "Add an API key to use the agent. Tap the key icon to manage providers."
                 },
             )
@@ -1359,9 +1249,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         }
         val model = cfg.model.ifBlank { provider.defaultModel }
         val maxIterations = prefInt("maxIterations") ?: DEFAULT_MAX_ITERATIONS
-        // The free tier's proxy allows 32K output per step (the Supabase fallback clamps to 16K); writing a file
-        // takes the whole file as one tool call's arguments, which 8K cut off mid-call.
-        val maxTokens = prefInt("maxTokens") ?: if (cfg.selectedId == FREE_AI) FREE_AI_MAX_TOKENS else DEFAULT_MAX_TOKENS
+        val maxTokens = prefInt("maxTokens") ?: DEFAULT_MAX_TOKENS
         val thinkingBudget = prefInt("thinkingBudget")
         val webSearch = prefBool("webSearch", default = true)
         val effort = effortFor(cfg)
@@ -1411,17 +1299,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
             thinkingBudget = prefInt("thinkingBudget"),
             webSearch = prefBool("webSearch", default = true),
             effort = effortFor(cfg.copy(model = model)),
-            // The free tier's proxy sees the whole request before Anthropic trims anything, so the conversation is
-            // trimmed here too, and summarized once trimming is not enough.
-            compactor = when {
-                cfg.selectedId == FREE_AI -> HistoryCompactor(
-                    triggerChars = FREE_AI_TRIM_CHARS,
-                    targetChars = FREE_AI_TRIM_CHARS / 2,
-                    maxImageBytes = FREE_AI_IMAGE_BYTES,
-                )
-                provider.managesContext -> HistoryCompactor.serverManaged()
-                else -> HistoryCompactor()
-            },
+            compactor = if (provider.managesContext) HistoryCompactor.serverManaged() else HistoryCompactor(),
             // Every provider gets the same guard: once the prompt is expected past the threshold the earlier
             // part is summarized and the turn carries on, so a long session does not hit a context-window error.
             autoCompactChars = DEFAULT_COMPACT_CHARS,
@@ -1449,7 +1327,7 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         )
         return newLoop(
             cfg, provider, model, SimpleToolRegistry(offered), { prompt },
-            maxTokens = prefInt("maxTokens") ?: if (cfg.selectedId == FREE_AI) FREE_AI_MAX_TOKENS else DEFAULT_MAX_TOKENS,
+            maxTokens = prefInt("maxTokens") ?: DEFAULT_MAX_TOKENS,
             maxIterations = minOf(prefInt("maxIterations") ?: DEFAULT_MAX_ITERATIONS, HELPER_MAX_ITERATIONS),
             checkpoints = null,
             fallbackReady = { false },
@@ -1654,7 +1532,6 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
     private fun afterTurn(userId: Long?) {
         // Each step of the turn was a request against the account's limits; show where they stand now.
         refreshUsageLimits()
-        if (selectedProviderId() == FREE_AI || activeRoute?.providerId == FREE_AI) refreshFreeAi()
         if (userId != null && checkpoints.hasChanges(userId)) {
             _chatState.update { s ->
                 s.copy(messages = s.messages.map { if (it.id == userId) it.copy(canUndo = true) else it })
@@ -2167,21 +2044,9 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         const val AI_PAGE = "ai"
         const val MODE_PREF = "agent.permissionMode"
         const val GATEWAY = "gateway"
-        /** CodeAssist Free AI ([CodeAssistFreeProvider]). */
-        const val FREE_AI = CodeAssistFreeProvider.ID
 
         /** Stands in for the key of a plugin provider that needs none, so its config counts as ready. */
         const val KEYLESS_PLUGIN_KEY = "none"
-        /** Stands in for the free tier's key; the provider ignores it and sends the session's access token. */
-        private const val FREE_AI_SESSION_KEY = "codeassist-session"
-        /** Free tier: old tool results are trimmed once the conversation passes this many characters (~50K tokens). */
-        private const val FREE_AI_TRIM_CHARS = 200_000
-        /**
-         * Free tier: the base64 the conversation's images may take before the oldest are dropped. The proxy takes
-         * 12 MB a request, and a picture the agent views can be up to about 5 MB of base64, so a few large
-         * drawables would otherwise have every request refused, a /compact included.
-         */
-        private const val FREE_AI_IMAGE_BYTES = 6_000_000
         /**
          * The next prompt is expected past this many tokens, so it is summarized and the turn carries on. Chosen to
          * sit well under the context window of the models this IDE targets, and under the free proxy's own clearing
@@ -2196,10 +2061,6 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
         private const val AUTO_COMPACTED =
             "The conversation got long, so its earlier part was summarized to keep going. Details from before may be shorter now."
 
-        /** Output tokens per step on the free tier: the proxy's own cap. */
-        private const val FREE_AI_MAX_TOKENS = 32_000
-        /** Set once [adoptFreeAiAsDefault] has run on this install. */
-        private const val FREE_AI_DEFAULT_ADOPTED = "freeAiDefaultAdopted"
         private const val OPENROUTER = "openrouter"
         private const val MAX_RECENT_MODELS = 5
 
@@ -2226,9 +2087,6 @@ internal class AgentBackend(private val ctx: BackendContext) : AgentService {
 
         /** What a custom gateway's reasoning control offers when nothing is known about the model behind it. */
         private val GATEWAY_EFFORTS = listOf(LlmEffort.NONE, LlmEffort.LOW, LlmEffort.MEDIUM, LlmEffort.HIGH)
-
-        /** The free tier's refusals for want of points or budget, among its other bad requests. */
-        private val FREE_AI_SPENT = Regex("""\b(points?|budget|sign in)\b""", RegexOption.IGNORE_CASE)
 
         /** The "leave it to the provider" reasoning-effort choice: nothing is sent on the request. */
         const val REASONING_EFFORT_DEFAULT = "default"

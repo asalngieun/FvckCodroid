@@ -170,18 +170,9 @@ internal fun AgentHomeTab(ctx: HomeTabContext) {
         state.opening?.let { shown = it }
         OpeningOverlay(shown)
     }
-    // Signed out of Free AI (or no key for the chosen provider): ask before starting rather than failing the turn.
+    // No key for the chosen provider: ask before starting rather than failing the turn.
     when (gate.value) {
-        Gate.SignIn -> if (backend.agent.config().selectedProvider == FREE_AI_PROVIDER) {
-            FreeAiSignInDialog(
-                backend,
-                onUseOwnKey = { gate.value = Gate.Providers },
-                onDismiss = { if (gate.value == Gate.SignIn) gate.value = null },
-            )
-        } else {
-            AgentProvidersSheet(backend) { gate.value = null }
-        }
-        Gate.Providers -> AgentProvidersSheet(backend) { gate.value = null }
+        Gate.SignIn, Gate.Providers -> AgentProvidersSheet(backend) { gate.value = null }
         null -> Unit
     }
 }

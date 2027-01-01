@@ -109,6 +109,7 @@ import dev.ide.ui.screens.SettingsHubScreen
 import dev.ide.ui.screens.SettingsScreen
 import dev.ide.ui.screens.SettingsView
 import dev.ide.ui.screens.StorageScreen
+import dev.ide.ui.screens.DeviceScreen
 import dev.ide.ui.screens.StoreItemScreen
 import dev.ide.ui.screens.StoreSearchScreen
 import dev.ide.ui.screens.SymbolMacroEditorScreen
@@ -194,6 +195,8 @@ private fun rememberHubSections(app: CodeAssistAppState, state: IdeUiState): Lis
     val hidden = buildSet {
         if (!servers) add(HubTool.LanguageServers)
         if (!claude) add(HubTool.UseWithClaude)
+        // Device tools exist only where the host has a DeviceService (Shizuku on Android).
+        if (!state.backend.device.supported) add(HubTool.Device)
     }
     val published by state.backend.settings.knownPluginDownloads.collectAsState()
     return hubSections(pages, hidden, badges = mapOf(HubTool.Plugins to published.count { it.updateAvailable }))
@@ -236,6 +239,7 @@ private fun hubTargetOf(app: CodeAssistAppState, s: Screen): HubTarget? = when (
     Screen.Plugins -> HubTarget.Tool(HubTool.Plugins)
     Screen.LanguageServers -> HubTarget.Tool(HubTool.LanguageServers)
     Screen.Storage -> HubTarget.Tool(HubTool.Storage)
+    Screen.Device -> HubTarget.Tool(HubTool.Device)
     else -> null
 }
 
@@ -248,6 +252,7 @@ private fun screenOf(tool: HubTool): Screen = when (tool) {
     HubTool.Plugins -> Screen.Plugins
     HubTool.LanguageServers -> Screen.LanguageServers
     HubTool.Storage -> Screen.Storage
+    HubTool.Device -> Screen.Device
     HubTool.UseWithClaude -> Screen.PluginScreen
 }
 
@@ -720,6 +725,16 @@ private fun AppRoute(
             // A project closed behind Home is still loaded; it is not "open" and may be deleted here.
             projectOpen = app.projectOpen,
             onBack = { app.navigateTo(Screen.Hub) },
+        )
+
+        Screen.Device -> DeviceScreen(
+            backend = state.backend,
+            onBack = { app.navigateTo(Screen.Hub) },
+            // "Ask AI" from the app log: send the text to the chat and open the editor where it lives.
+            onAskAi = { prompt ->
+                state.backend.agent.send(prompt)
+                app.navigateTo(Screen.Editor)
+            },
         )
 
         Screen.CodeStyle -> CodeStyleScreen(

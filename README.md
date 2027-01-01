@@ -30,7 +30,14 @@ APKs on the phone itself, without a computer or a remote build server.
 - Git: clone, commit, branch, merge, stash and push. With a GitHub sign-in you can clone private
   repositories and open pull requests.
 - An optional AI coding agent that uses your own API key (Anthropic, Gemini, OpenAI or OpenRouter).
-- Plugins can add languages, build steps, tool windows and project templates.
+  The app ships with no built-in AI provider or free tier; you bring your own key.
+- Device tools through [Shizuku](https://shizuku.rikka.app/) (an adb shell at uid 2000): silent APK
+  install, a shell console, live app logcat, launch smoke tests, runtime permission and battery
+  allowlist control, private app-data browsing for debuggable builds, RAM/memory monitoring and
+  trimming, thermal status, and animation-scale/stay-awake toggles. The AI agent can also use
+  `device_shell` and `device_ui` when Shizuku is granted.
+- Plugins can add languages, build steps, tool windows and project templates. The MCP relay activity
+  log is no longer built in; it is available as the MCVlogger plugin.
 
 ## Limitations
 
@@ -95,7 +102,7 @@ them.
 
 ## Remote services and ads
 
-The app talks to a hosted backend (Projects Store, CodeAssist Free AI, push notifications, analytics, the
+The app talks to a hosted backend (Projects Store, push notifications, analytics, the
 daily-challenge judge). Those services are run by the upstream project for its own releases and are not
 part of the source license. Every endpoint is a build property in `app/ide-android/build.gradle.kts` —
 point a fork at services of its own or leave them blank. The AdMob ids of the official app are not in this

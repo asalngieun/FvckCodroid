@@ -359,6 +359,19 @@
             </intent-filter>
         </provider>
 
+        <!-- Shizuku: the ContentProvider that holds the binder to the Shizuku service and answers the
+             permission request. Its authorities must be ${applicationId}.shizuku (the library's contract);
+             the permission is the one Shizuku itself requires for the bridge. Without the Shizuku app
+             installed this provider simply never receives a binder, and every Device feature falls back
+             to the normal, unprivileged path. -->
+        <provider
+                android:name="rikka.shizuku.ShizukuProvider"
+                android:authorities="${applicationId}.shizuku"
+                android:multiprocess="false"
+                android:enabled="true"
+                android:exported="true"
+                android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
     </application>
 
 </manifest>

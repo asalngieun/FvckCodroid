@@ -31,6 +31,11 @@ internal val PROGRAM_INTERPRETER = ServiceKey<ProgramInterpreter>("platform.prog
  *  `dalvikvm`; absent that, a desktop debugs on its own JVM (see [dev.ide.core.debug.JvmDebugLauncher]). */
 val DEBUG_LAUNCHER = ServiceKey<dev.ide.build.DebugLauncher>("platform.debugLauncher")
 internal val APK_INSTALLER = ServiceKey<ApkInstaller>("platform.apkInstaller")
+
+/** Device-level tools backed by Shizuku on Android: silent install, app logcat, dumpsys memory/thermal,
+ *  appops and shell commands. Registered by the launcher (`:ide-android`); absent (desktop / tests) resolves
+ *  to [dev.ide.ui.backend.DeviceService.Unsupported]. */
+val DEVICE_SERVICE = ServiceKey<dev.ide.ui.backend.DeviceService>("platform.deviceService")
 internal val APP_LOG_CHANNEL = ServiceKey<AppLogChannel>("platform.appLogChannel")
 internal val KOTLIN_PLUGIN_LOADER = ServiceKey<KotlinPluginLoader>("platform.kotlinPluginLoader")
 internal val KOTLIN_COMPILER_BACKEND = ServiceKey<KotlinCompilerBackend>("platform.kotlinCompilerBackend")

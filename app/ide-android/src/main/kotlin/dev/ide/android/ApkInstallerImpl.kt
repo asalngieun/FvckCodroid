@@ -37,6 +37,12 @@ class ApkInstallerImpl(
      * the system installer, else the component name of an app that takes the APK itself ([ExternalApkInstaller]).
      */
     private val installWith: () -> String? = { null },
+    /** Whether a Run should try installing through Shizuku before the system installer (the "Install
+     *  silently through Shizuku" setting). Only used while Shizuku is running and its permission is granted. */
+    private val silentInstall: () -> Boolean = { false },
+    /** The device service that runs `pm install` as the shell user; null (desktop / tests) keeps the system
+     *  installer only. */
+    private val device: dev.ide.ui.backend.DeviceService? = null,
 ) : ApkInstaller {
     private val context = context.applicationContext
     private val external = ExternalApkInstaller(context)
@@ -66,6 +72,20 @@ class ApkInstallerImpl(
         if (!dev.ide.android.support.BuiltApks.isRecorded(apk)) {
             log("Not installing ${apk.fileName}: CodeAssist installs only APKs its own build made. Build the app again to install it.")
             return@withContext false
+        }
+        // Silent install through Shizuku: no system confirmation dialog, the same `pm install` an adb install
+        // runs. Only for an APK this build made (checked above); any failure falls through to the system
+        // installer, which shows the OS's own error.
+        if (silentInstall() && device != null && device.status().usable) {
+            log("Installing $packageName through Shizuku…")
+            val result = runCatching { device.installApk(apk.toString()) }.getOrNull()
+            if (result?.ok == true) {
+                log("Installed $packageName.")
+                launchInstalled(packageName, log)
+                return@withContext true
+            }
+            val why = result?.output?.lineSequence()?.firstOrNull { it.isNotBlank() } ?: "unknown error"
+            log("Shizuku install failed ($why); using the system installer.")
         }
         chosenInstaller(log)?.let { app ->
             val handed = external.handOff(apk, packageName, android.content.ComponentName.unflattenFromString(app.id)!!, app.label, log) {

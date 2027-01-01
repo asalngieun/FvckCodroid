@@ -54,7 +54,6 @@ import dev.ide.agent.ui.generated.resources.conn_claude_toggle
 import dev.ide.agent.ui.generated.resources.conn_claude_warning
 import dev.ide.agent.ui.generated.resources.conn_relay_intro
 import dev.ide.agent.ui.generated.resources.conn_relay_new_link
-import dev.ide.agent.ui.generated.resources.conn_relay_sign_in
 import dev.ide.agent.ui.generated.resources.conn_relay_status_connected
 import dev.ide.agent.ui.generated.resources.conn_relay_status_connecting
 import dev.ide.agent.ui.generated.resources.conn_relay_status_in_use
@@ -125,15 +124,10 @@ private fun ClaudeRelaySection(backend: IdeBackend) {
                 color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            // Turning it on needs an account; turning it off never does.
-            CaSwitch(relay.enabled, { if (relay.signedIn || !it) backend.agent.setMcpRelayEnabled(it) })
+            CaSwitch(relay.enabled, { backend.agent.setMcpRelayEnabled(it) })
         }
         Hint(stringResource(Res.string.conn_relay_intro))
         Text(stringResource(Res.string.conn_relay_warning), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        if (!relay.signedIn) {
-            Hint(stringResource(Res.string.conn_relay_sign_in))
-            SignInButtons(backend, pitch = false)
-        }
         if (relay.enabled) {
             val (status, good) = when (relay.status) {
                 UiMcpRelayStatus.CONNECTED -> Res.string.conn_relay_status_connected to true

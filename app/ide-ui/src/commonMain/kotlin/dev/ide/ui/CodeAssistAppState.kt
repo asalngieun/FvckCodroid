@@ -275,7 +275,7 @@ class CodeAssistAppState(
      *  only counts when entered from the hub, not from a module's Signing tab. */
     fun isHubPane(s: Screen): Boolean = when (s) {
         Screen.Hub, Screen.Settings, Screen.CodeStyle, Screen.ColorScheme, Screen.EditorSymbols,
-        Screen.SdkManager, Screen.Plugins, Screen.Storage -> true
+        Screen.SdkManager, Screen.Plugins, Screen.Storage, Screen.Device -> true
         Screen.KeystoreManager -> keystoreReturn == Screen.Hub
         else -> false
     }
@@ -1657,7 +1657,7 @@ class CodeAssistAppState(
             // The hub's sub-screens step back to the hub; the keystore manager honours its entry origin.
             screen == Screen.SdkManager || screen == Screen.Settings || screen == Screen.CodeStyle ||
                 screen == Screen.ColorScheme || screen == Screen.EditorSymbols ||
-                screen == Screen.Plugins || screen == Screen.Storage ->
+                screen == Screen.Plugins || screen == Screen.Storage || screen == Screen.Device ->
                 screen = Screen.Hub
             screen == Screen.KeystoreManager -> screen = keystoreReturn
             screen == Screen.AppIconStudio -> screen = Screen.IconManager

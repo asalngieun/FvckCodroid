@@ -1848,15 +1848,6 @@ internal fun w50(o: RemoteOut, v: dev.ide.ui.backend.UiMcpRelay) {
     o.int(v.status.ordinal)
     o.string(v.url)
     o.int(v.inFlight)
-    o.list(v.activity) { a ->
-        o.long(a.id)
-        o.string(a.tool)
-        o.string(a.summary)
-        o.long(a.startedAtMs)
-        o.opt(a.durationMs) { o.long(it) }
-        o.opt(a.ok) { o.bool(it) }
-        o.opt(a.error) { o.string(it) }
-    }
 }
 internal fun r50(i: RemoteIn): dev.ide.ui.backend.UiMcpRelay = dev.ide.ui.backend.UiMcpRelay(
     supported = i.bool(),
@@ -1865,17 +1856,6 @@ internal fun r50(i: RemoteIn): dev.ide.ui.backend.UiMcpRelay = dev.ide.ui.backen
     status = dev.ide.ui.backend.UiMcpRelayStatus.entries[i.int()],
     url = i.str(),
     inFlight = i.int(),
-    activity = i.list {
-        dev.ide.ui.backend.UiMcpActivity(
-            id = i.long(),
-            tool = i.str(),
-            summary = i.str(),
-            startedAtMs = i.long(),
-            durationMs = i.opt { i.long() },
-            ok = i.opt { i.bool() },
-            error = i.opt { i.str() },
-        )
-    },
 )
 
 internal fun w51(o: RemoteOut, v: dev.ide.ui.backend.UiAgentMention) {

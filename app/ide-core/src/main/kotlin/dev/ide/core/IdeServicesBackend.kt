@@ -591,6 +591,10 @@ class IdeServicesBackend(
     override val customize: dev.ide.ui.backend.CustomizationService = CustomizationBackend(this)
     override val actions: ActionService = ActionBackend(this)
     override val icons: dev.ide.ui.backend.IconService = IconBackend(this)
+    // Device tools (Shizuku). Registered by the Android launcher on the application container; absent on
+    // desktop / tests, where the UI gets the no-op service and the Device screen explains why.
+    override val device: dev.ide.ui.backend.DeviceService =
+        manager?.applicationContainer?.getServiceOrNull(DEVICE_SERVICE) ?: dev.ide.ui.backend.DeviceService.Unsupported
     // The AI agent is a disablable, non-essential plugin ([AgentPlugin.ID]). When the user turns it off in
     // Settings > Plugins the plugin isn't loaded, so we hand the UI the no-op service — the chat panel, the
     // sparkle toggle, and the agent loop all disappear (the UI keys these surfaces off this being Unsupported).
